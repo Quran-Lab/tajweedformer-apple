@@ -1,5 +1,51 @@
 # Changelog
 
+## 4.1.0
+
+An update never stops a model that works, and the whole reference data. No change is needed in an app; the reference
+data's new calls are additions.
+
+- **An update never stops a model that works.** A new build of the model now downloads beside the one in use without
+  touching it, and becomes the one in use only after it opened on this device: its install, an open, one chunk of
+  silence and the close, run between takes and never while a model is open. The model in use keeps working
+  throughout: when an update has used the Core's lease for the new build, the lease of the model in use goes back at
+  once, with no network. In 4.0.x an update took the lease for the new build while the app's model was the old one,
+  and the next open of that model could fail with `download_failed` ("the lease was refused by the Core").
+- **A new build that does not open here is not taken.** Only a build whose own files the Core refuses after this
+  device installed them, or one that ended the app twice while it was being tried, is set aside: the model in use
+  stays, it is reported once, and it is not downloaded again until Quran Lab names another build. Everything else (no
+  network, a refusal, a take that started, the device short of memory or locked) leaves the model in use as it is,
+  with no error and no failed download, and the update is tried again later, 6 hours later when it came after its
+  lease. A model whose lease can no longer be had (Quran Lab no longer serves its build) does not hold its update
+  back: the new build is tried and taken without it.
+- **`client.model()` never waits on the network for an update.** It moves to a downloaded update only when the
+  update's lease is on the device already; otherwise it opens the model in use, and the lease is asked in the
+  background between takes.
+- **An install during a take waits for the take.** A download that would replace a file the open model reads is
+  installed between takes, with no failed download and no retry delay; an app's call waits at most 10 seconds for a
+  take to end (30 in 4.0.x).
+- **Fewer lease requests.** No lease is asked for a model within 30 minutes of a good one while the one held is
+  valid, an open that meets another build's lease asks the server again at most once in 30 minutes, and an update's
+  failed lease requests wait on their own and never count against the model in use.
+- **The Core is 4.1.0-c4.** Its clock follows Quran Lab's signed time, which the SDK hands it with every lease: a
+  device whose clock runs ahead or behind no longer has a fresh lease refused, and no longer asks for leases again and
+  again.
+- **The whole reference data.** `model.reference?.words(surah:ayah:)`, `crossAyah(surah:ayah:)` and `names()` give
+  each word of an ayah with its units, what the reference expects at each unit (shadda, qalqalah, ghunna, tafkheem),
+  its madd entries with the counts allowed and accepted, and every legal form of the word at waqf and in wasl,
+  with the khilaf readings. They come from a public reference file of about 1 MB that `reference.fetch()` downloads
+  once; it is kept when models are removed and read with no lease and no network. `units(surah:ayah:)` is unchanged.
+  The SDK never compares them with what was heard: the app's judge does.
+- **How often each ayah was recited.** The daily analytics count each ayah of a measured take, per day (at most 2,000
+  ayahs a day are sent), never from `reportRecited`. A take that the Neural Engine ran is measured too; when it moved
+  to the CPU engine mid-take with only its last seconds replayed, it counts the ayahs it recited before the move.
+- **One ayah search per take.** A take the app reports with `reportRecited` (during it, within 30 seconds after it,
+  or before the next take starts) is counted from the app's range and never searched; a take with no report is
+  searched once. In 4.0.x every take was searched, the reported ones too, and a report made while the search ran
+  waited for it.
+- **The Neural Engine's build is written readable while the device is locked** (iOS), so a compile under way when the
+  learner locks the device no longer fails for it.
+
 ## 4.0.5
 
 - **`model.sampleClips` is the build's own set.** The model's self-test clips now come with the model, right after its
