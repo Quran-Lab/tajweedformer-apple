@@ -2,8 +2,10 @@ import Foundation
 
 /// The counters SDK 4.0 adds to a day: what was recited, measured by the SDK or reported by
 /// the app, how it was judged by the app, when and how long learners recite, whether installs come back, and how the
-/// protected model's lease fared. Counts only: no ayah number, no order, no time finer than the local hour's bucket
-/// leaves the device.
+/// protected model's lease fared. Counts only: no order and no time finer than the local hour's bucket leaves the
+/// device. SDK 4.1.0 (ANALYTICS_40.md 22.7): the day's body also names ayahs, per
+/// app and UTC day how many measured takes held each one (`ayah_counts`, on `AnalyticsStore.Day`); no audio, no text,
+/// no user or device identifier goes with them.
 struct RecitedDay: Codable, Equatable, Sendable {
     /// App-reported ranges of takes the detector counted nothing for (17.1): `app_ayahs`, `app_surah_ayahs`.
     var appAyahs = 0
@@ -121,7 +123,7 @@ struct JudgedWeek: Codable, Equatable, Sendable {
 /// and local days of the last weeks, the streak at each active day, which days' learner facts were sealed, and five
 /// weeks of (judged, correct) for the trend (17.9).
 ///
-/// R10 (quranlab-core cd24aa3): with a Core they live in the Core's recited journal (`qlc_days_*`, `CoreLearnerDays`),
+/// R10: with a Core they live in the Core's recited journal (`qlc_days_*`, `CoreLearnerDays`),
 /// and this is the view the facts are computed from; each change goes to the Core after the analytics state that
 /// counts it is saved, so a kill in between can lose one mark, never count one twice. Without a Core (the tests, an
 /// install before its first key) they stay in the analytics state, as before.
@@ -322,6 +324,41 @@ enum DayMath {
     }
 }
 
+/// SDK 4.1.0 (ANALYTICS_40.md 22.7): how often each ayah was recited, as a day's delta carries it (`ayah_counts`, and
+/// `ayah_counts_dropped` past the wire limit). Only ranges the SDK measured add to it, never the app's reports.
+enum AyahCounts {
+    /// At most this many keys a body (22.7.3 item 1); a count at most `countMax`; an SDK 4 body at most `bodyMax` bytes
+    /// (the server's cap).
+    static let maxKeys = 2000
+    static let countMax = 10_000_000
+    static let bodyMax = 65_536
+
+    /// `"<surah>:<ayah>"`, both without a leading zero (22.7.1).
+    static func key(_ surah: Int, _ ayah: Int) -> String { "\(surah):\(ayah)" }
+
+    /// Whether `first` to `last` of `surah` are Hafs ayahs: the table `reportRecited` checks (`QuranIndex`, 6,236 ayahs).
+    static func valid(surah: Int, first: Int, last: Int) -> Bool {
+        (1...114).contains(surah) && first >= 1 && first <= last && last <= QuranIndex.ayahs[surah - 1]
+    }
+
+    /// The body's `ayah_counts` and how many ayahs it left out (22.7.3): the `keep` largest counts (at most 2,000; equal
+    /// counts keep the earlier ayah in mushaf order), each at most `countMax`. A count of 0 and a key that is not a Hafs
+    /// ayah written as `key` writes it are never sent. The dropped counts are not carried to a later delta.
+    static func wire(_ counts: [String: Int], keep: Int = maxKeys) -> (counts: [String: Int], dropped: Int) {
+        var items: [(surah: Int, ayah: Int, n: Int)] = []
+        for (k, n) in counts where n > 0 {
+            let p = k.split(separator: ":", omittingEmptySubsequences: false)
+            guard p.count == 2, let s = Int(p[0]), let a = Int(p[1]), valid(surah: s, first: a, last: a), key(s, a) == k else { continue }
+            items.append((s, a, n))
+        }
+        items.sort { $0.n != $1.n ? $0.n > $1.n : ($0.surah, $0.ayah) < ($1.surah, $1.ayah) }
+        let kept = max(0, min(keep, maxKeys, items.count))
+        var out: [String: Int] = [:]
+        for x in items.prefix(kept) { out[key(x.surah, x.ayah)] = min(x.n, countMax) }
+        return (out, items.count - kept)
+    }
+}
+
 /// The juz of an ayah (Hafs, the 30 standard parts): the starts of juz 1 to 30 as (surah, ayah).
 enum QuranParts {
     static let juzStarts: [(Int, Int)] = [
@@ -357,6 +394,20 @@ extension AnalyticsStore {
         saveNow()
     }
 
+    /// SDK 4.1.0 (22.8 item 4): a blank take of the SDK's own, persisted before it goes into the Core (the last 8 kept).
+    func recitedBlank(_ take: UInt64) {
+        mutate { _, s in
+            var b = s.recitedBlanks ?? []
+            b.removeAll { $0 == String(take) }
+            b.append(String(take))
+            s.recitedBlanks = Array(b.suffix(8))
+        }
+        saveNow()
+    }
+
+    /// The SDK's own blank takes (22.8 item 4).
+    var blankTakeIDs: Set<UInt64> { Set((stateSnapshot.recitedBlanks ?? []).compactMap { UInt64($0) }) }
+
     /// The takes still pending (the runtime finishes them again at a start; the Core answers with the stored result).
     var pendingTakeIDs: [UInt64] { stateSnapshot.recitedPending.map { $0.keys.compactMap { UInt64($0) } } ?? [] }
 
@@ -373,7 +424,10 @@ extension AnalyticsStore {
         let days = learnerDays.withLock { $0 }
         let coreJournal = days?.read()
         var judgedDelta: (day: String, judged: Int, correct: Int)?
-        mutate { d, s in
+        // a take counts into its own UTC day (22.7.2 item 1, 17.6), the day it began in the journal, also when its
+        // search runs later (after midnight, a timer fired on a resume days later), never into the day of the search
+        let takeDay = take.flatMap { t in stateSnapshot.recitedPending?[String(t)]?.day }
+        mutate(day: takeDay) { d, s in
             if let take {
                 // counted once: a take that is not pending any more was counted already
                 guard s.recitedPending?[String(take)] != nil else { return }
@@ -383,11 +437,18 @@ extension AnalyticsStore {
             var journal = coreJournal ?? s.learner ?? LearnerJournal()
             let week = DayMath.monday(d.day) ?? d.day
             let before = journal.weeks[week] ?? JudgedWeek()
-            if let m = measured, (1...114).contains(m.surah), m.first >= 1, m.last >= m.first {
+            // SDK 4.1.0 (22.7.2 item 4): a range outside the ayah table (the Core never gives one) is nothing found: no
+            // ayahs, no key, and the app's report is used if there is one. Until 4.1.0 the surah's own count was not checked
+            if let m = measured, AyahCounts.valid(surah: m.surah, first: m.first, last: m.last) {
                 if !late {
                     let n = m.last - m.first + 1
                     d.ayahs += n
                     d.surahAyahs[String(m.surah), default: 0] += n
+                    // 22.7.2 item 2: each ayah of the range, in the same step and the same write as `ayahs` (a tie or the
+                    // session context counts as any range)
+                    var perAyah = d.ayahCounts ?? [:]
+                    for a in m.first...m.last { perAyah[AyahCounts.key(m.surah, a), default: 0] += 1 }
+                    d.ayahCounts = perAyah
                     v.recitedTakes["measured", default: 0] += 1
                     // R5: a take the session context (the last counted take) decided
                     if m.context { v.recitedTakes["context", default: 0] += 1 }
@@ -424,8 +485,8 @@ extension AnalyticsStore {
 
     /// The app's outcomes of a take (17.9), on `ayahs` of `surah`: the whole-range outcome on every ayah `perAyah` does
     /// not name; a `perAyah` entry outside the measured range is dropped (`unpaired`). Each rule of an incorrect ayah adds
-    /// 1 to the day's checks and flags of that rule. A range outcome's mistakes count once for the range (decided
-    /// 11-14). Each judged ayah counts toward the install's tenure and its week (17.9 `judged_tenure`, `trend`).
+    /// 1 to the day's checks and flags of that rule. A range outcome's mistakes count once for the range.
+    /// Each judged ayah counts toward the install's tenure and its week (17.9 `judged_tenure`, `trend`).
     static func judge(_ r: SessionShared.Recited, ayahs: [Int], surah: Int, measured: CoreRecited?, into v: inout RecitedDay,
                       day d: inout Day, journal: inout LearnerJournal, session: Locked<Set<Int>>) {
         guard r.outcome != nil || !r.perAyah.isEmpty else { return }

@@ -101,10 +101,10 @@ final class LivePromotionTests: XCTestCase {
 
     /// The `live` object: each take's tally added when it ended (its attempt with its outcome and its swap's latency at
     /// once, so a delta never holds an outcome without its attempt; a take held from one under its reason); checked by
-    /// the server's rule; sent (qlab-api takes it since 2026-11-23 15:27Z), and with the switch off (`livePromotionsSent`)
+    /// the server's rule; sent (the server takes it), and with the switch off (`livePromotionsSent`)
     /// kept out of what is sent, no entry made for it alone.
     func testTheLiveObjectIsCountedAndKeptOutOfWhatIsSent() throws {
-        XCTAssertTrue(AnalyticsStore.livePromotionsSent.withLock { $0 }, "on: qlab-api takes live")
+        XCTAssertTrue(AnalyticsStore.livePromotionsSent.withLock { $0 }, "on: the server takes live")
         AnalyticsStore.livePromotionsSent.withLock { $0 = false }
         let s = store()
         func rec(_ t: LiveTally, _ context: String = "c16_l64") {

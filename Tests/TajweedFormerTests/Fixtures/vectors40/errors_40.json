@@ -31,7 +31,8 @@
    "clock",
    "parse",
    "unavailable",
-   "failover"
+   "failover",
+   "connect_timeout"
   ],
   "register": [
    "network",
@@ -39,7 +40,8 @@
    "http",
    "rate_limited",
    "refused",
-   "failover"
+   "failover",
+   "connect_timeout"
   ],
   "attest": [
    "network",
@@ -52,7 +54,8 @@
    "integrity_failed",
    "turnstile",
    "failover",
-   "invalid_answer"
+   "invalid_answer",
+   "connect_timeout"
   ],
   "lease": [
    "network",
@@ -71,7 +74,8 @@
    "grace",
    "lease_unavailable",
    "failover",
-   "invalid_answer"
+   "invalid_answer",
+   "connect_timeout"
   ],
   "manifest": [
    "network",
@@ -84,7 +88,8 @@
    "signature",
    "parse",
    "incompatible",
-   "failover"
+   "failover",
+   "connect_timeout"
   ],
   "download": [
    "network",
@@ -99,7 +104,8 @@
    "storage",
    "quota",
    "aborted",
-   "failover"
+   "failover",
+   "connect_timeout"
   ],
   "verify": [
    "hash",
@@ -171,7 +177,8 @@
    "quota",
    "storage",
    "encoder",
-   "failover"
+   "failover",
+   "connect_timeout"
   ],
   "events": [
    "http",
@@ -1585,6 +1592,117 @@
    },
    "accepted": false,
    "field": "error.chain[0].error_code"
+  },
+  {
+   "name": "Android: an attest whose hosts never connected, on cellular",
+   "body": {
+    "day": "2026-11-18",
+    "platform": "android",
+    "sdk_version": "4.0.5",
+    "app_version": "2.4.0",
+    "os_version": "15",
+    "device_class": "phone",
+    "revision": "4.0.0",
+    "kind": "error",
+    "code": "needs_connection",
+    "error": {
+     "stage": "attest",
+     "reason": "connect_timeout",
+     "host_role": "api",
+     "fallback": true,
+     "network": "cellular",
+     "first_launch": true
+    }
+   },
+   "accepted": true
+  },
+  {
+   "name": "Android: the silent failover, the first host not connected in 5 s, on Wi-Fi",
+   "body": {
+    "day": "2026-11-18",
+    "platform": "android",
+    "sdk_version": "4.0.5",
+    "app_version": "2.4.0",
+    "os_version": "15",
+    "device_class": "phone",
+    "revision": "4.0.0",
+    "kind": "error",
+    "code": "none",
+    "error": {
+     "stage": "config",
+     "reason": "failover",
+     "error_code": "connect_timeout",
+     "host_role": "api",
+     "fallback": true,
+     "network": "wifi"
+    }
+   },
+   "accepted": true
+  },
+  {
+   "name": "Android: no network at all",
+   "body": {
+    "day": "2026-11-18",
+    "platform": "android",
+    "sdk_version": "4.0.5",
+    "app_version": "2.4.0",
+    "os_version": "15",
+    "device_class": "phone",
+    "revision": "4.0.0",
+    "kind": "error",
+    "code": "needs_connection",
+    "error": {
+     "stage": "attest",
+     "reason": "network",
+     "error_name": "java.net.UnknownHostException",
+     "host_role": "api",
+     "fallback": true,
+     "network": "none"
+    }
+   },
+   "accepted": true
+  },
+  {
+   "name": "a network that is not of the four",
+   "body": {
+    "day": "2026-11-18",
+    "platform": "web",
+    "sdk_version": "4.0.0",
+    "app_version": "2.4.0",
+    "os_version": "13",
+    "device_class": "browser",
+    "revision": "4.0.0",
+    "kind": "error",
+    "code": "engine_failed",
+    "error": {
+     "stage": "config",
+     "reason": "network",
+     "network": "4g"
+    }
+   },
+   "accepted": false,
+   "field": "error.network"
+  },
+  {
+   "name": "a network name (never sent)",
+   "body": {
+    "day": "2026-11-18",
+    "platform": "web",
+    "sdk_version": "4.0.0",
+    "app_version": "2.4.0",
+    "os_version": "13",
+    "device_class": "browser",
+    "revision": "4.0.0",
+    "kind": "error",
+    "code": "engine_failed",
+    "error": {
+     "stage": "config",
+     "reason": "network",
+     "network": "Vodafone"
+    }
+   },
+   "accepted": false,
+   "field": "error.network"
   }
  ],
  "codes": [
@@ -2314,6 +2432,60 @@
    "http_status": 200,
    "on_device": "complete",
    "error_code": "invalid_answer",
+   "code": "none",
+   "reported": true
+  },
+  {
+   "stage": "attest",
+   "reason": "connect_timeout",
+   "http_status": null,
+   "on_device": "none",
+   "error_code": null,
+   "code": "needs_connection",
+   "reported": true
+  },
+  {
+   "stage": "config",
+   "reason": "connect_timeout",
+   "http_status": null,
+   "on_device": "complete",
+   "error_code": null,
+   "code": "none",
+   "reported": false
+  },
+  {
+   "stage": "lease",
+   "reason": "connect_timeout",
+   "http_status": null,
+   "on_device": "complete",
+   "error_code": null,
+   "code": "needs_connection",
+   "reported": true
+  },
+  {
+   "stage": "manifest",
+   "reason": "connect_timeout",
+   "http_status": null,
+   "on_device": "none",
+   "error_code": null,
+   "code": "needs_connection",
+   "reported": true
+  },
+  {
+   "stage": "download",
+   "reason": "connect_timeout",
+   "http_status": null,
+   "on_device": "partial",
+   "error_code": null,
+   "code": "download_failed",
+   "reported": true
+  },
+  {
+   "stage": "config",
+   "reason": "failover",
+   "http_status": null,
+   "on_device": "none",
+   "error_code": "connect_timeout",
    "code": "none",
    "reported": true
   }
@@ -4773,6 +4945,10 @@
   {
    "reason": "parse",
    "failure_reason": "other"
+  },
+  {
+   "reason": "connect_timeout",
+   "failure_reason": "network"
   }
  ],
  "core_open_are": "a Core status that fails qlc_model_open, where the SDK answers engine_failed for it, to the model_open report's reason and error_code (24.3); an SDK replays the statuses it answers engine_failed for (C answers QLC_E_BUSY with session_open, never reported, and QLC_E_ARG with model_invalid)",

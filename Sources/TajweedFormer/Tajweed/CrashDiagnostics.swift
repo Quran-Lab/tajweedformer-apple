@@ -11,8 +11,8 @@ import os
 
 // What ended the process that left a promotion sentinel (SDK 4.0). Through 3.1.x a sentinel found at launch was
 // reported as `crash_on_last_run` with nothing else: a crash, a quit, a kill in the background, a jetsam and Xcode's
-// stop button all looked the same (the incidents of 11-13 to 11-15: Simulators, Macs, iPhones at compile, warmup and
-// golden, no frame anywhere). Now:
+// stop button all looked the same (on Simulators, Macs and iPhones, at compile, warmup and golden, with no frame
+// anywhere). Now:
 //
 // - The sentinel carries the process id, when it was written, whether the app was in the foreground (updated on every
 //   background and foreground notification), the memory footprint and, on iOS, the headroom left (a heartbeat every
@@ -28,7 +28,7 @@ import os
 //   diagnostic the report says `exit: unknown` (or `background`, `quit`) and nothing else.
 // - A quit during a stage (willTerminate seen) is `interrupted`: retried with the normal backoff, not a crash.
 
-/// The report's `detail.crash` (bounded; the server's schema in qlab-api src/accel.js `CRASH`).
+/// The report's `detail.crash` (bounded; the server's schema).
 struct CrashEvidence: Codable, Sendable, Equatable {
     /// `crash` (a crash diagnostic of that process), `quit` (terminated normally during the stage), `background` (no
     /// diagnostic, and the app was in the background at the last heartbeat: a suspension kill or jetsam is likely),

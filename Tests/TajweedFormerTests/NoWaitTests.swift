@@ -155,6 +155,7 @@ enum NoWaitHarness {
         StagingHooks.core.withLock { $0 = nil }
         TajweedRecognizer.cpuEngineOverride.withLock { $0 = nil }
         ConnectionKind.override.withLock { $0 = nil }
+        StagingHooks.standInRefused.withLock { $0 = [] }
         StubProtocol.reset { _ in .down }
     }
 

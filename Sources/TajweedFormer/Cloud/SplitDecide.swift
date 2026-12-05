@@ -107,7 +107,7 @@ final class SplitDecide {
         var state = "running"
         var kind: String
         var samples: [(t: Int, pos: Int)] = []
-        /// When it ended done.
+        /// When it ended done (a finished range's rate is taken at its end).
         var endT: Int?
 
         init(_ id: String, _ host: String, lo: Int, stop: Int, kind: String, t: Int, statusT: Int? = nil) {
@@ -152,7 +152,7 @@ final class SplitDecide {
     private var verifyQ: [(lo: Int, end: Int)] = []
     private var verifyHost: String?
     private var verifyBad: Set<String> = []
-    /// The id of a finished range whose host waits to steal (35.5 item 6, contract 0db5587).
+    /// The id of a finished range whose host waits to steal (35.5 item 6).
     private var waiting: String?
     private var n = 0
 
@@ -376,8 +376,8 @@ final class SplitDecide {
         guard left >= C.stealMin else { return }
         // 35.5 item 6: a range without its status, or still in its warm-up, has no rate that says
         // anything (its bytes may not even be reported yet); the finished host waits, and the steal is decided at the first
-        // tick after the warm-up. Until 2026-11-23 such a range read as 0 bytes a second, under the floor, and its whole
-        // remainder moved to the host that had just finished, however fast the range was about to be.
+        // tick after the warm-up. Else such a range would read as 0 bytes a second, under the floor, and its whole
+        // remainder would move to the host that had just finished, however fast the range was about to be.
         guard let ost = o.statusT, t >= ost + C.warmupMs else {
             waiting = fin.id
             return

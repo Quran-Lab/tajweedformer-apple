@@ -234,8 +234,8 @@ final class SharingCodecTests: XCTestCase {
     ///
     /// Measured in a test process of its own on a Mac (the same test, run again by `xctest` with ZF_MEMORY_CHILD=1),
     /// with the same bound. The footprint is the whole process's: in a full suite it also moves with what earlier
-    /// tests left running (on 2026-11-20 it grew 2.4 to 5.1 MB in 3 of 6 full runs, at footprints of 72 to 170 MB, and
-    /// stayed within 0.3 MB at 9 MB each time the test ran alone), so only a process of its own measures the session.
+    /// tests left running (it grew by a few MB in some full runs, and stayed flat each time the test ran alone), so
+    /// only a process of its own measures the session.
     func testMemoryIsFlatOverALongSession() throws {
         #if os(macOS)
         if ProcessInfo.processInfo.environment["ZF_MEMORY_CHILD"] != "1", let child = try Self.inOwnProcess("SharingCodecTests/testMemoryIsFlatOverALongSession") {
@@ -279,7 +279,7 @@ final class SharingCodecTests: XCTestCase {
         var env = ProcessInfo.processInfo.environment
         env["ZF_MEMORY_CHILD"] = "1"
         // under `xcodebuild test` the runner's session variables would make the child wait for an IDE session of its
-        // own, which never comes (Mac, 11-26: "Failed to establish connection to the IDE", exit 1 after 600 s)
+        // own, which never comes ("Failed to establish connection to the IDE", exit 1 after 600 s)
         for k in Array(env.keys) where k.hasPrefix("XCTest") || k == "XCInjectBundleInto" { env[k] = nil }
         p.environment = env
         let pipe = Pipe()

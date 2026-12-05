@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// App Attest through a flaky network (SDK 4.0.5, contract ATTEST_40.md 40.2; UNTESTED on the Mac when written, 11-25).
+/// App Attest through a flaky network (SDK 4.0.5, contract ATTEST_40.md 40.2).
 /// 4.0.2 held every failure after the attestation for 1 hour doubling to 24 hours (`AttestBackoff`) and made the
 /// install's certificate without attestation meanwhile, which a strict app's lease refuses: a -1009 on `/v1/attest`
 /// locked a learner out for a day. From 4.0.5 the hold is for judged failures only (the server refused the attestation);

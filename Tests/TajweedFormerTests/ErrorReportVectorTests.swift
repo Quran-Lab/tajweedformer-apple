@@ -2,9 +2,9 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// Contract section 24 (`sdk_4.0.0/ERRORS_40.md`): `vectors/errors_40.json` (copied into Fixtures/vectors40 from
-/// adca6f6, SDK 4.0.2, with 24.13's `causes`; 7f097b9 before) replayed through the SDK's rules: every `codes` case through `ErrorRules.code` and `reported` (24.4,
-/// 24.1), every `queue` sequence through `ErrorReportBook` (24.5, 24.6), the `signatures` (24.5) and the `telemetry`
+/// Contract section 24 (`sdk_4.0.0/ERRORS_40.md`): `vectors/errors_40.json` (copied into Fixtures/vectors40; since
+/// SDK 4.0.2 with 24.13's `causes`) replayed through the SDK's rules: every `codes` case through `ErrorRules.code` and
+/// `reported` (24.4, 24.1), every `queue` sequence through `ErrorReportBook` (24.5, 24.6), the `signatures` (24.5) and the `telemetry`
 /// names of a failed download (24.8).
 final class ErrorReportVectorTests: XCTestCase {
     static func vectors() throws -> [String: Any] { try V40.json("errors_40.json") }
@@ -14,11 +14,11 @@ final class ErrorReportVectorTests: XCTestCase {
 
     func testCodes() throws {
         let cases = try XCTUnwrap(try Self.vectors()["codes"] as? [[String: Any]])
-        // 49 at 98e98f4, the 12 of rules 3 and 3a at f209443 (3 attest, 9 lease), 3 of the grace at ca3f9a5, 2 of 503
-        // lease_unavailable at 1c971ab, 3 of section 28's silent failover at de2a2da, 4 of the Core's open at 7f097b9 and
-        // 2 of section 31's install_blocked at 0a4a46d (the copy of 3ca913b); 6 of 40.5 and 40.6 at 062689b (invalid_answer
-        // for attest and lease, the fixture's SOURCE.txt)
-        XCTAssertEqual(cases.count, 81)
+        // 49, the 12 of rules 3 and 3a (3 attest, 9 lease), 3 of the grace, 2 of 503 lease_unavailable, 3 of section 28's
+        // silent failover, 4 of the Core's open and 2 of section 31's install_blocked; 6 of 40.5 and 40.6 (invalid_answer
+        // for attest and lease, the fixture's SOURCE.txt); 6 of 28.12's connect_timeout (no answer at all: the same code as
+        // network)
+        XCTAssertEqual(cases.count, 87)
         for c in cases {
             let stage = try XCTUnwrap(c["stage"] as? String), reason = try XCTUnwrap(c["reason"] as? String)
             let onDevice = try XCTUnwrap(ErrorRules.OnDevice(rawValue: try XCTUnwrap(c["on_device"] as? String)))
@@ -44,7 +44,8 @@ final class ErrorReportVectorTests: XCTestCase {
 
     func testTelemetryNames() throws {
         let cases = try XCTUnwrap(try Self.vectors()["telemetry"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 13)
+        // connect_timeout (28.12): `network`
+        XCTAssertEqual(cases.count, 14)
         for c in cases {
             let reason = try XCTUnwrap(c["reason"] as? String), want = try XCTUnwrap(c["failure_reason"] as? String)
             XCTAssertEqual(ErrorRules.telemetryReason(reason), want, reason)
@@ -133,7 +134,7 @@ final class ErrorReportVectorTests: XCTestCase {
     /// files is on the device. No Client is configured here, so no report is made: the cause does not depend on reports.
     func testCauses() throws {
         let cases = try XCTUnwrap(try Self.vectors()["causes"] as? [[String: Any]])
-        // 17 at 3ca913b: 24.14's two lease refusals for attestation appended; 19 at 062689b (40.5 and 40.6's two)
+        // 17 with 24.14's two lease refusals for attestation appended; 19 with 40.5 and 40.6's two
         XCTAssertEqual(cases.count, 19)
         XCTAssertNil(QuranLab.cloud, "no Client: no report is made, the cause is there all the same")
         for c in cases {

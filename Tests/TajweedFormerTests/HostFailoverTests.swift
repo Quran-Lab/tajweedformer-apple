@@ -168,7 +168,7 @@ final class HostFailoverTests: XCTestCase {
         XCTAssertEqual(fileFallback, false, "a model file: one host asked")
     }
 
-    /// 28.7 and ERRORS_40 `failover`: the first host is asked and unreachable, and
+    /// 28.7 and ERRORS_40 `failover` (a case the C SDK found): the first host is asked and unreachable, and
     /// the next host's path is held by a 429 (here noted while the request runs: a 429's hold is the path's on every
     /// host, so one read back at a start holds the first host too). The request ends on the held 429 and asks no one
     /// else: no `failover` report, and `fallback` false. The control: the first unreachable, the second held by a 503,
@@ -231,7 +231,7 @@ final class HostFailoverTests: XCTestCase {
         }
     }
 
-    /// 28.4: a lease folder's host that the config's `models` list in force leaves
+    /// 28.4 (STEERING_40 34.3): a lease folder's host that the config's `models` list in force leaves
     /// out is asked first, even when it is a built-in host; a base host the list names keeps its place in the order
     /// (`P` first). To 4.0.2 a built-in host counted as the role's whatever the list said, and was never asked first.
     func testABaseHostTheListInForceLeavesOutIsAskedFirst() throws {
@@ -522,10 +522,10 @@ final class HostFailoverTests: XCTestCase {
         XCTAssertEqual(r.fallback, true)
     }
 
-    /// 28.7, a call that fails on a remembered refusal (E6 found it without the two fields): the config asked of the
-    /// first API host (503) and of the second, which refuses the key (401 `invalid_key`, `key_revoked`). The model
-    /// call's `invalid_key` report names the request that brought the refusal: config, host_role api, fallback true.
-    /// The refusal the gate remembers keeps them, so a later launch with no network, whose call fails on that
+    /// 28.7, a call that fails on a remembered refusal (its report once came without the two fields): the config asked
+    /// of the first API host (503) and of the second, which refuses the key (401 `invalid_key`, `key_revoked`). The
+    /// model call's `invalid_key` report names the request that brought the refusal: config, host_role api, fallback
+    /// true. The refusal the gate remembers keeps them, so a later launch with no network, whose call fails on that
     /// refusal, names them too; with one API host, fallback is false.
     func testACallThatFailsOnARememberedRefusalNamesItsRoleAndFallback() async throws {
         let revoked = StubProtocol.Reply.json(["error": "invalid_key", "reason": "key_revoked", "message": "Quran Lab does not accept this key."],
@@ -627,8 +627,8 @@ final class HostFailoverTests: XCTestCase {
         let (http, e) = Self.client(clock)
         Self.serve(["api.test": StubProtocol.Reply(status: 200, headers: ["content-type": "text/html"], body: Data("<html>Wi-Fi login</html>".utf8)),
                     "api-b.test": Self.ok])
-        // every wait of this test is bounded: a step that does not end fails the test with where it stood (the public
-        // CI, Swift 6.3.3 on macOS 26, hung here for 57 minutes on 2026-11-26 with no line after the test's start)
+        // every wait of this test is bounded: a step that does not end fails the test with where it stood (CI, Swift
+        // 6.3.3 on macOS 26, once hung here with no line after the test's start)
         let call = await HostFailoverTests.within(20) { [http] () -> (Result<HTTPClient.Response, CloudError>, [CauseHop]?) in
             await RequestTrace.scope { () -> (Result<HTTPClient.Response, CloudError>, [CauseHop]?) in
                 let r = await HostFailoverTests.get(http)

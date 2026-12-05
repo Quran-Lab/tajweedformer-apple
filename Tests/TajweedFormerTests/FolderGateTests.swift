@@ -4,8 +4,8 @@ import XCTest
 
 /// SDK 4.0.5 (`FolderGate`): a call on the open model's folder no longer waits for another call on the same folder.
 ///
-/// Production report (Apple 4.0.2, iPhone 15 Pro Max, iOS 27.2.1, 2026-11-24): SIGKILL, 0x8badf00d "failed to terminate
-/// gracefully", 10.3 s into the compile stage of the accelerator's promotion. The crashing thread:
+/// Seen with Apple SDK 4.0.2 on an iPhone: SIGKILL, 0x8badf00d "failed to terminate gracefully", seconds into the
+/// compile stage of the accelerator's promotion. The crashing thread:
 /// `__psynch_mutexwait` <- `CoreModel.reference(surah:ayah:)` <- `ModelReference.units(surah:ayah:)` <- the app. The
 /// prepare (`CoreModel.accelPrepare`, the program's decryption and Core ML's compile) held the one lock every call on a
 /// build folder took, for its whole length, and `reference.units()` on the main thread waited for it.

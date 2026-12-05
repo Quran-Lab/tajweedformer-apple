@@ -272,8 +272,7 @@ final class PromotionTests: XCTestCase {
 
     /// SDK 4.0.5: a stage's limit counts the time the process ran (`AcceleratorController.RunClock`). A compile the
     /// system suspended with the app for an hour is no timeout; a compile that runs past the limit still is. Until 4.0.4
-    /// the limit was wall time, and the 4.0.x timeouts of the 7 days to 2026-11-25 sat at the limit itself (600 s).
-    /// Not compiled or run on 11-25 (no Mac).
+    /// the limit was wall time, and 4.0.x timeouts sat at the limit itself (600 s).
     func testACompileTheSystemSuspendedIsNoTimeout() async {
         let offset = Locked<TimeInterval>(0)
         AcceleratorController.runClock.withLock {
@@ -306,7 +305,7 @@ final class PromotionTests: XCTestCase {
 
     /// SDK 4.0.5: the compile and the load wait for the device unlocked and the app not in the background (the Core
     /// writes the program with complete file protection, and a lock during Core ML's compile was a SIGBUS in the field);
-    /// the download does not. Waiting is no failure. Not compiled or run on 11-25 (no Mac).
+    /// the download does not. Waiting is no failure.
     /// SDK 4.0.5: a compile the device's lock or the app's leaving cut (the program unreadable once the lock takes the key
     /// of its complete protection away, "not a valid .mlmodelc") is not a failure of the build: no failure recorded, no
     /// backoff, no incident, `not_now` in telemetry; the run waits for an unlocked device and the foreground and compiles

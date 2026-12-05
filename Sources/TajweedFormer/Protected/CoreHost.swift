@@ -3,7 +3,7 @@ import Foundation
 import QuranLabCore
 
 /// A refusal of the Core: its status (qlcore.h `QLC_E_*`) and the reader's or the lease's own code (`qlc_detail`,
-/// named `QLC_D_*` since quranlab-core cd24aa3).
+/// named `QLC_D_*`).
 struct CoreFailure: Error, Equatable, Sendable {
     /// A `QLC_E_*` value (qlcore.h's anonymous enum, which Swift imports as Int).
     let status: Int
@@ -49,8 +49,44 @@ struct CoreFailure: Error, Equatable, Sendable {
         }
     }
 
+    /// SDK 4.1.0 (44.4): the Core's status and detail an SDK error was made of (`recognizerError`), read back from it; nil
+    /// for an error that is no Core refusal. A detail the error does not keep reads as 0.
+    static func of(_ e: RecognizerError) -> CoreFailure? {
+        func detail(_ s: String) -> Int {
+            guard let r = s.range(of: #", detail -?[0-9]+\)"#, options: [.regularExpression, .backwards]) else { return 0 }
+            return Int(s[r].dropFirst(9).dropLast()) ?? 0
+        }
+        func failure(_ status: Int, _ s: String) -> CoreFailure { CoreFailure(status: status, detail: detail(s), call: "") }
+        switch e {
+        case .offline(let s):
+            if s == "needs_connection: no valid lease for this model on the device" { return failure(QLC_E_NEEDS_CONNECTION, s) }
+            if s.hasPrefix("needs_connection: the lease has expired (") {
+                return CoreFailure(status: Int(QLC_E_LEASE), detail: Int(QLC_D_LEASE_EXPIRED), call: "")
+            }
+            if s.hasPrefix("the lease was refused by the Core (") { return failure(QLC_E_LEASE, s) }
+            return nil
+        case .neuralEngineUnavailable(let s):
+            if s.hasPrefix(leaseNoAccelText) { return CoreFailure(status: Int(QLC_E_LEASE), detail: Int(QLC_D_LEASE_NO_ACCEL), call: "") }
+            return nil
+        case .checksumMismatch(let s):
+            return s.hasPrefix("a model file (") ? failure(QLC_E_FILE, s) : nil
+        case .manifestInvalid(let s):
+            return s.hasPrefix("the Core refused the manifest") ? failure(QLC_E_MANIFEST, s) : nil
+        case .serverRejected(401, "invalid_key", "a verified stop removed the model", _):
+            return CoreFailure(status: Int(QLC_E_STOPPED), detail: 0, call: "")
+        case .storageFailed(let s):
+            if s.hasPrefix("the install key store failed (") { return failure(QLC_E_KEYSTORE, s) }
+            if s.hasPrefix("the model's storage failed (") { return failure(QLC_E_STORAGE, s) }
+            return nil
+        case .engineFailed(let code, let s):
+            return statusName(code) == nil ? nil : CoreFailure(status: code, detail: detail(s), call: "")
+        default:
+            return nil
+        }
+    }
+
     /// The name of a Core status (qlcore.h `QLC_E_*`, lower case without the prefix: `busy`, `nomem`, `engine`,
-    /// `arg`, ...), as an error report's `error_code` carries it (ERRORS_40 24.2: "a Core status"; Gate C, 2026-11-20:
+    /// `arg`, ...), as an error report's `error_code` carries it (ERRORS_40 24.2: "a Core status"; a bare
     /// `engine_failed` at a model open hid which of them it was). Nil for a value that is no Core status.
     static func statusName(_ status: Int) -> String? {
         switch status {
@@ -74,6 +110,16 @@ struct CoreFailure: Error, Equatable, Sendable {
 
     /// `qlc_install` or `qlc_model_open` while a model of this Core is open.
     var isBusy: Bool { status == QLC_E_BUSY }
+
+    /// SDK 4.1.0: whether the Core refused a call for the lease it holds because that lease is another build's
+    /// (`QLC_E_LEASE` with `QLC_D_LEASE_BUILD`, `QLC_D_LEASE_KEY_ID` or `QLC_D_LEASE_MODEL`, contract 44.6 item 4: an
+    /// update leased its build while this one was in use; the 4.1.0 Core's open says 6 or 7, its accept 5). The error the
+    /// SDK makes of it (`recognizerError`) says so in its detail; the folder's own build is leased again and the call
+    /// runs once more (`ProtectedRuntime.asyncOpen`). Before the 4.1.0 contract only detail 6 was taken so.
+    static func isOtherBuildsLease(_ e: RecognizerError) -> Bool {
+        guard let f = of(e), f.status == QLC_E_LEASE else { return false }
+        return [QLC_D_LEASE_BUILD, QLC_D_LEASE_KEY_ID, QLC_D_LEASE_MODEL].contains(f.detail)
+    }
 
     /// SDK 4.0.5: whether an accelerator prepare (or the open before it) met a Core busy with something else: another
     /// model open that a take holds (`sessionActive`, ProtectedRuntime.openModel), a model the Core would not close in
@@ -112,7 +158,7 @@ struct CoreLeaseStatus: Sendable, Equatable {
     var refreshAfter: Int64 = 0
 }
 
-/// The recited range the Core's detector counted for a take (SDK 3.2 in the Core; R5 since quranlab-core cd24aa3).
+/// The recited range the Core's detector counted for a take (SDK 3.2 in the Core; R5).
 struct CoreRecited: Sendable, Equatable {
     let surah: Int
     let first: Int
@@ -175,6 +221,9 @@ final class CoreHost: @unchecked Sendable {
         /// The runtime that opened `model`. A runtime that shares it (a later Client) never treats it as its own: a take
         /// of the Client that opened it may run on it.
         weak var opener: ProtectedRuntime?
+        /// SDK 4.1.0: the signed manifest of `model`'s build (`ProtectedRuntime.openManifest`: whose lease an update
+        /// asks again after its own).
+        var manifest: ModelManifest?
 
         func withLock<T, E: Error>(_ body: (OpenSlot) throws(E) -> T) throws(E) -> T {
             lock.lock()
@@ -274,7 +323,7 @@ final class CoreHost: @unchecked Sendable {
         }
     }
 
-    /// Spec fix 17 (18.4.7.3): the answer's signed server time, handed over right before the accept of the same answer,
+    /// Spec fix 17 (18.4.7.4): the answer's signed server time, handed over right before the accept of the same answer,
     /// always. A Core of `QLC_CLOCK_ANCHOR` sets its clock to it when it answers this Core's own ask (forwards or back,
     /// which repairs a clock that ran ahead) and otherwise moves it forward only; a time that does not verify changes
     /// nothing. Core c3 has no `qlc_lease_time`: nil, and nothing is called. Never an error the app sees.
@@ -305,15 +354,23 @@ final class CoreHost: @unchecked Sendable {
         }) ?? false
     }
 
-    /// 18.4.7.1 (quranlab-core f006676, Core c3): a lease attempt that brought no lease, told to the Core by the
+    /// 18.4.7.1 (Core c3): a lease attempt that brought no lease, told to the Core by the
     /// answer that ended it (`qlc_lease_attempt`): refused for the API's own refusal, unreachable for anything else.
     /// The Core keeps it with the lease in its saved state; a refusal ends the lease's grace for good.
     @discardableResult
     func leaseAttempt(refused: Bool) -> Int32 {
-        (try? call(nil) { () throws(CoreFailure) -> Int32 in
+        #if DEBUG
+        Self.attemptsTold.withLock { $0 += 1 }
+        #endif
+        return (try? call(nil) { () throws(CoreFailure) -> Int32 in
             qlc_lease_attempt(core, Int32(refused ? QLC_ATTEMPT_REFUSED : QLC_ATTEMPT_UNREACHABLE))
         }) ?? Int32(QLC_E_ARG)
     }
+
+    #if DEBUG
+    /// Tests only (SDK 4.1.0, contract 44.6 item 6): how many attempts were told to a Core of this process.
+    static let attemptsTold = Locked(0)
+    #endif
 
     /// 18.4.7.1: whether the lease in force is past its `exp` and in its grace (`qlc_lease_grace`: a while more, as the
     /// Core decides, while Quran Lab cannot be reached; never after a refusal), and until when (unix seconds, the
@@ -357,7 +414,7 @@ final class CoreHost: @unchecked Sendable {
 
     /// CDN form to device form for one file of `build` (18.2.1): read from `<path>.qle`, written to `<path>.qld`, the
     /// plaintext SHA-256 checked against the signed manifest once, the mark applied. No plaintext reaches the disk.
-    /// Beside an open model (quranlab-core d128af8): refused (`QLC_E_BUSY`) only for a file that model reads (its build's
+    /// Beside an open model: refused (`QLC_E_BUSY`) only for a file that model reads (its build's
     /// files of context "*" or its context). The call names `build`, so the storage reads and writes that folder only;
     /// the open model's own later reads (the reference data, an accelerator program) pin its folder and wait for it.
     func install(manifest: Data, path: String, in build: URL) throws(CoreFailure) {
@@ -406,8 +463,11 @@ final class CoreHost: @unchecked Sendable {
     }
 
     /// The take's units so far are the stream's greedy transcript (after a push or at the end).
-    func recitedFeed(_ stream: OpaquePointer) {
-        _ = try? call(nil) { () throws(CoreFailure) -> Int32 in qlc_recited_feed_stream(core, stream) }
+    /// The stream's greedy transcript so far as the open take's units; the Core's status (SDK 4.1.0: told, so a stream the
+    /// Core does not take, the Neural Engine's, is seen).
+    @discardableResult
+    func recitedFeed(_ stream: OpaquePointer) -> Int32 {
+        (try? call(nil) { () throws(CoreFailure) -> Int32 in qlc_recited_feed_stream(core, stream) }) ?? Int32(QLC_E_ARG)
     }
 
     private static func recited(_ r: qlc_recited_result) -> CoreRecited? {
@@ -996,10 +1056,9 @@ extension HeadsBuffer {
 /// Until 4.0.4 one lock held them all, so `reference.units()` waited for the whole of an accelerator prepare: the
 /// program's decryption and Core ML's compile, 10 s to 10 min. Called on the main thread, as an app does for a table
 /// lookup, it froze the app, and the system ended it: SIGKILL, 0x8badf00d "failed to terminate gracefully", the main
-/// thread parked in `CoreModel.reference` on that lock 10.3 s into a compile (an iPhone 15 Pro Max on iOS 27.2.1, SDK
-/// 4.0.2, 2026-11-24). The Core allows both at once: `qlc_reference_expected` makes its table under the Core's own lock
-/// and then reads it lock-free, and `qlc_accel_prepare` lets that lock go before the runtime's compile (qlcore.h R2,
-/// core.c reference_ready).
+/// thread parked in `CoreModel.reference` on that lock 10.3 s into a compile (an iPhone on SDK 4.0.2). The Core
+/// allows both at once: `qlc_reference_expected` makes its table under the Core's own lock and then reads it
+/// lock-free, and `qlc_accel_prepare` lets that lock go before the runtime's compile (qlcore.h R2).
 ///
 /// A call alone that waits may wait for calls on the same folder that keep overlapping (no writer preference, as with
 /// the lock before): those are table lookups and one prepare, each finite.

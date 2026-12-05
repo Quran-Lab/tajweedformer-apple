@@ -29,8 +29,8 @@ final class ErrorReportTests: XCTestCase {
     }
 
     /// 24.4: the config answered 503 and nothing is on the device: `download_failed` naming the answer, never
-    /// `needs_connection` (Apple 3.1.4 answered `needs_connection`). Two reports with the cause's stage (24.1):
-    /// the config's own, silent (code `none`), and the model call's (`download_failed`).
+    /// `needs_connection` (Apple 3.1.4 answered `needs_connection`). Two reports with the cause's stage (24.1): the
+    /// config's own, silent (code `none`), and the model call's (`download_failed`).
     func testAServerFailureIsDownloadFailed() async throws {
         StubProtocol.reset(CloudFixtures.server(config: StubProtocol.Reply(status: 503)))
         let (client, cloud) = try makeClient(CloudFixtures.storage())

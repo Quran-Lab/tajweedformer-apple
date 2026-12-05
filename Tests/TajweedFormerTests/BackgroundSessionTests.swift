@@ -256,7 +256,7 @@ final class BackgroundSessionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: kept), try XCTUnwrap(StubBuild.data(StubBuild.weights)).prefix(100))
     }
 
-    /// (The review's finding 2.) The redirect leads to ANOTHER PORT of the same host: another server. The host's
+    /// The redirect leads to ANOTHER PORT of the same host: another server. The host's
     /// name is the same, and still the bytes did not come from the address the request was made to: refused and
     /// reported, with the host.
     func testARedirectToAnotherPortOfTheSameHostIsRefusedAndReported() async throws {
@@ -277,7 +277,7 @@ final class BackgroundSessionTests: XCTestCase {
         XCTAssertEqual(Set(client.redirects.withLock { $0 }), ["model_redirected:127.0.0.1"], "refused and reported, though the host's name is the same")
     }
 
-    /// (The review's finding 2.) A chain: the model host redirects to another host, which redirects back to the
+    /// A chain: the model host redirects to another host, which redirects back to the
     /// model host, which then serves. The answer's address is the model host's, and still the request and its
     /// headers went by the other host: refused and reported.
     func testARedirectChainThatLeadsBackToTheModelHostIsRefusedAndReported() async throws {

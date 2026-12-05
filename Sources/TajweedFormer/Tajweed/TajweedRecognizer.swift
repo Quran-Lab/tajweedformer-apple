@@ -120,8 +120,8 @@ actor TajweedRecognizer {
     private var liveFedReady = false
     /// The first accelerator chunk of a live swap in the last `append`, for the Session's step.
     private var liveSwapNoted: Int?
-    /// The take's recited journal, closed at a live swap (30.5): counted or dropped when the take ends.
-    private var swapRecited: (take: UInt64, range: CoreRecited?)?
+    /// The take's recited journal, closed at a live swap (30.5): its units in the journal, decided when the take ends.
+    private var swapRecited: (take: UInt64, host: CoreHost)?
     /// A take that ended at a chunk (`finish(atChunk:)`): the chunks after it are not the take's.
     private var takeEndChunk: Int?
     /// Tests: `flags.live_promotion` in place of the signed config's.
@@ -508,22 +508,34 @@ actor TajweedRecognizer {
     /// The compile (and the load of a key promoted earlier): `ProtectedRuntime.prepareAccelerator` on a queue of its
     /// own. A timeout of the pipeline leaves it running; the model's close waits for it, or it closes the model itself
     /// when it ends.
+    /// SDK 4.1.0: a prepare the Core refused for the lease it holds, another build's (`CoreFailure.isOtherBuildsLease`),
+    /// leases this build again and runs once more, as `ProtectedRuntime.asyncOpen`.
     static func prepare(_ m: ModelFolder, context: String, compact: Bool) async throws(PromotionFailure) -> UncheckedBox<any AcceleratorBackend> {
-        let r = await withCheckedContinuation { (c: CheckedContinuation<Result<UncheckedBox<any AcceleratorBackend>, PromotionFailure>, Never>) in
+        guard let runtime = ProtectedRuntime.current.withLock({ $0 }) else { throw PromotionFailure(.loadError, "no Client holds a lease for this model") }
+        var r = await prepareOnce(runtime, m, context: context, compact: compact)
+        if case .failure(let e) = r, CoreFailure.isOtherBuildsLease(e) {
+            do throws(RecognizerError) { _ = try await runtime.leaseAgain(m.manifest, refusal: e) } catch { throw prepareFailure(error) }
+            r = await prepareOnce(runtime, m, context: context, compact: compact)
+        }
+        switch r {
+        case .success(let b): return b
+        case .failure(let e): throw prepareFailure(e)
+        }
+    }
+
+    private static func prepareOnce(_ runtime: ProtectedRuntime, _ m: ModelFolder, context: String,
+                                    compact: Bool) async -> Result<UncheckedBox<any AcceleratorBackend>, RecognizerError> {
+        await withCheckedContinuation { (c: CheckedContinuation<Result<UncheckedBox<any AcceleratorBackend>, RecognizerError>, Never>) in
             DispatchQueue.global(qos: .utility).async {
-                guard let runtime = ProtectedRuntime.current.withLock({ $0 }) else {
-                    return c.resume(returning: .failure(PromotionFailure(.loadError, "no Client holds a lease for this model")))
-                }
                 do throws(RecognizerError) {
                     let b = try runtime.prepareAccelerator(m, context: context, compact: compact)
                     debugLog("the Core prepared the accelerator program: \(b.name)")
                     c.resume(returning: .success(UncheckedBox(b as any AcceleratorBackend)))
                 } catch {
-                    c.resume(returning: .failure(prepareFailure(error)))
+                    c.resume(returning: .failure(error))
                 }
             }
         }
-        return try r.get()
     }
 
     /// Why the Core left this device on the CPU engine, as the promotion records it.
@@ -535,7 +547,7 @@ actor TajweedRecognizer {
             return f
         }
         // SDK 4.0.5: the Core busy with another model, take or prepare: not now, not a failure (4.0.1 and 4.0.2 counted
-        // 23 of these in 7 days as compile_error, "qlc_model_open: a model of this Core is open")
+        // these as compile_error, "qlc_model_open: a model of this Core is open")
         if CoreFailure.isBusy(e) {
             var f = PromotionFailure(.compileError, "\(e)")
             f.notNow = true
@@ -584,6 +596,14 @@ actor TajweedRecognizer {
     }
 
     static func downloadFailure(_ e: RecognizerError) -> PromotionFailure {
+        // SDK 4.1.0: a take held the model whose files the download installs (the install waits for the take's end, and
+        // a take that began right after that wait is met here): not now, never a failure and no backoff; the files
+        // downloaded stay. To 4.0.5 it was a `network` failure with its backoff of 1, 6 and 24 hours
+        if CoreFailure.isBusy(e) || CoreFailure.isOtherBuildsLease(e) {
+            var f = PromotionFailure(.other, "\(e)")
+            f.notNow = true
+            return f
+        }
         switch e {
         case .offline: return PromotionFailure(.network, "\(e)")
         case .insufficientStorage, .storageFailed: return PromotionFailure(.storage, "\(e)")
@@ -746,7 +766,21 @@ actor TajweedRecognizer {
     /// pause, contract section 30), resets every cache and the
     /// kept heads, and starts sharing the session's audio when the learner agreed to share (2.0.3: a take that starts
     /// within a few seconds of the previous one continues its shared recording).
-    func startTake() throws(RecognizerError) {
+    /// SDK 4.1.0: async, so the take before is decided first by suspending (`RecitedDecision.settle`).
+    func startTake() async throws(RecognizerError) {
+        // 44.7 item 2: a take that starts ends an update's window first, its lease put back. Before the take before is
+        // decided, so nothing suspends between that decision and this take's begin (after it, another call of the
+        // actor could run in between)
+        if let runtime = ProtectedRuntime.current.withLock({ $0 }) { await runtime.endWindows(for: model.manifest) }
+        #if DEBUG
+        StagingHooks.takeStartSteps.withLock { $0.append("endWindows") }
+        #endif
+        // the take before, when it still waits for the app's report, is decided first (its search runs now, off this
+        // actor): this take's begin takes the journal's one open place
+        await RecitedDecision.settle()
+        #if DEBUG
+        StagingHooks.takeStartSteps.withLock { $0.append("settle") }
+        #endif
         if takeOpen { endTake(completed: false) }
         let runner = makeRunner()
         try setUpAccelerator()
@@ -1013,12 +1047,16 @@ actor TajweedRecognizer {
 
     /// 30.5: what the CPU engine kept for the take (the Core's recited journal, on its stream) closes at the swap, as at
     /// the end of a take, with the chunks it saw. Whether it counts is decided when the take ends (`recitedEnd`).
+    /// SDK 4.1.0: no search at the swap: the journal keeps the units the CPU engine saw, and the take's end decides
+    /// whether the search runs (`RecitedDecision`). To 4.0.5 the search ran here.
     private func closeRecitedAtSwap(_ engine: (any CPUStreamEngine)?) {
-        guard let id = recitedTake else { return }
+        guard let id = recitedTake, let host = recitedHost else { return }
         recitedTake = nil
+        recitedHost = nil
         let e = engine as? CoreStreamEngine
         if let e { _ = e.withStream { e.model.host.recitedFeed($0) } }
-        swapRecited = (id, e?.model.host.recitedFinish(id, flags: RecitedSwitch.flags))
+        feedGate.close(id)
+        swapRecited = (id, host)
     }
 
     /// After a failover in this take: the CPU engine from here on, the build's fate by the cause (a single deadline miss
@@ -1178,56 +1216,119 @@ actor TajweedRecognizer {
     }
     // MARK: the recited range (SDK 3.2 in the Core: contract 17.1, 17.5, 17.6)
 
-    /// The take's id in the Core's recited journal while it runs.
+    /// The take's id in the Core's recited journal while it runs, and that Core.
     private var recitedTake: UInt64?
-    /// The take that ended last: its id and the range the detector counted (nil: none).
-    private var lastRecited: (take: UInt64?, range: CoreRecited?) = (nil, nil)
+    private var recitedHost: CoreHost?
+    /// The journal's take the Neural Engine's queued feeds belong to.
+    private nonisolated let feedGate = RecitedFeedGate()
+    /// The take that ended last with its Heads: its id and its decision (SDK 4.1.0: the search waits for the app's
+    /// report, `RecitedDecision`).
+    private var lastRecited: (take: UInt64?, decision: RecitedDecision?) = (nil, nil)
 
-    /// What the detector counted for the take that ended last.
-    func recitedOutcome() -> (take: UInt64?, range: CoreRecited?) { lastRecited }
+    /// The take that ended last in the journal and its decision; the Session counts it (`TajweedSession.ended`).
+    func recitedOutcome() -> (take: UInt64?, decision: RecitedDecision?) { lastRecited }
+
+    /// SDK 4.1.0: the Neural Engine's stream that runs the take now, when it is the Core's (`CoreAcceleratorStream`), with
+    /// its executor; nil while the CPU engine runs it (from the start, or after a failover).
+    private var acceleratorTake: (exec: AcceleratorExecutor, stream: CoreAcceleratorStream)? {
+        guard let exec = runner?.accelerator, let s = exec.backend as? CoreAcceleratorStream else { return nil }
+        return (exec, s)
+    }
 
     /// A take opens in the Core's journal when the detector runs here: analytics on, `flags.recited` not false, and
     /// the build's prebuilt index loaded in the Core (a build without one leaves the app's reports to count).
+    /// SDK 4.1.0: also a take the Neural Engine runs, on its model's Core (the CPU engine is closed for it). To 4.0.5 only
+    /// a take that started on the CPU engine opened one, so a take on a promoted build was never searched or measured.
     private func recitedBegin() {
         lastRecited = (nil, nil)
         recitedTake = nil
+        recitedHost = nil
         swapRecited = nil
-        guard RecitedSwitch.detectorOn, let e = exact, ProtectedRuntime.current.withLock({ $0 })?.recitedReady(e.model.host) == true else { return }
+        guard RecitedSwitch.detectorOn else { return }
+        let host: CoreHost
+        if let e = exact {
+            host = e.model.host
+        } else if let a = acceleratorTake, let m = a.stream.coreModel {
+            host = m.host
+        } else {
+            return
+        }
+        guard ProtectedRuntime.current.withLock({ $0 })?.recitedReady(host) == true else { return }
         let id = UInt64.random(in: 1...UInt64.max)
-        guard e.model.host.recitedBegin(id) else { return }
+        let analytics = QuranLab.cloud?.analytics
+        guard RecitedDecision.open(take: id, pending: { analytics?.recitedBegan(id) }, begin: { host.recitedBegin(id) },
+                                   dropped: { analytics?.recitedDropped(id) }) else { return }
         recitedTake = id
-        QuranLab.cloud?.analytics.recitedBegan(id)
+        recitedHost = host
+        feedGate.open(id)
     }
 
     /// The take's units so far: the stream's greedy transcript (the Core journals it; a kill loses at most the units
-    /// since its last write).
+    /// since its last write). SDK 4.1.0: on the Neural Engine, its own stream's, fed on its queue after the chunk it ran
+    /// (never on the audio thread, never beside a call of the stream); after a failover, the CPU stream's from there on.
+    /// After a failover whose CPU engine replayed only the take's last chunks, nothing more is fed: the journal keeps the
+    /// units the Neural Engine fed before the failover, and the take is decided from those, never replaced by a part of
+    /// the take (`qlc_recited_feed_stream` replaces the take's units). The trade-off: what the take recited after such a
+    /// failover is not in its search, so a take that failed over this way counts the ayahs it recited before it. (Joining
+    /// the two needs the units of each chunk, fed as a list; the CPU stream gives the take's transcript as a whole.)
     private func recitedFeed() {
-        guard recitedTake != nil, let e = exact else { return }
+        guard let id = recitedTake, let host = recitedHost else { return }
+        if let a = acceleratorTake {
+            let gate = feedGate
+            a.exec.enqueue { (backend: any AcceleratorBackend) in gate.feed(id) { Self.feed(backend, host) } }
+            return
+        }
+        guard let e = exact, Self.cpuFeeds(wholeTake: runner?.cpuHasWholeTake) else { return }
         _ = e.withStream { e.model.host.recitedFeed($0) }
     }
 
-    /// The end of the take in the journal: finished, and its range kept for the Session when it ended with its Heads;
-    /// a cancelled or failed take is finished too (so it never comes back as an open take) and counts nothing.
+    /// Whether the CPU engine's stream feeds the journal: only when it holds the whole take (a take on
+    /// it from its start, or a failover that replayed the whole take).
+    nonisolated static func cpuFeeds(wholeTake: Bool?) -> Bool { wholeTake ?? true }
+
+    /// The Neural Engine's stream's units into the Core's journal (`qlc_recited_feed_stream`), on the accelerator's queue.
+    private static func feed(_ backend: any AcceleratorBackend, _ host: CoreHost) {
+        guard let s = backend as? CoreAcceleratorStream else { return }
+        let st = s.stream.withStream { host.recitedFeed($0) } ?? Int32(QLC_E_ARG)
+        #if DEBUG
+        StagingHooks.acceleratorFeeds.withLock { $0.append(st) }
+        #endif
+        if st < 0 { debugLog("recited: the Core took no units from the Neural Engine's stream (\(st))") }
+    }
+
+    /// The end of the take in the journal: its last units fed, and its decision kept for the Session when it ended
+    /// with its Heads (SDK 4.1.0: the search waits for the app's report, `RecitedDecision`); a cancelled or failed take
+    /// is closed without a search (a blank take in its place, so it never comes back as an open take) and counts
+    /// nothing. To 4.0.5 every take's end ran the search, a cancelled one's too.
     private func recitedEnd(completed: Bool) {
-        // closed at a live swap already (30.5): only whether it counts is left
+        let ended: (take: UInt64, host: CoreHost)?
         if let s = swapRecited {
+            // closed at a live swap already (30.5): only the decision is left
             swapRecited = nil
-            if completed {
-                lastRecited = (s.take, s.range)
-            } else {
-                QuranLab.cloud?.analytics.recitedDropped(s.take)
+            ended = s
+        } else if let id = recitedTake, let host = recitedHost {
+            recitedTake = nil
+            if let a = acceleratorTake {
+                // the Neural Engine's last units, on its queue after the take's last call (bounded: a hung stream feeds
+                // nothing more, and the journal keeps what it had). A feed still queued when the
+                // bound passes is dropped when it runs (the take closed here), never fed into the next take
+                let gate = feedGate
+                a.exec.perform(timeout: 2) { (backend: any AcceleratorBackend) in gate.feed(id) { Self.feed(backend, host) } }
+            } else if let e = exact, Self.cpuFeeds(wholeTake: runner?.cpuHasWholeTake) {
+                _ = e.withStream { e.model.host.recitedFeed($0) }
             }
-            return
-        }
-        guard let id = recitedTake else { return }
-        recitedTake = nil
-        let e = exact
-        if let e { _ = e.withStream { e.model.host.recitedFeed($0) } }
-        let r = e?.model.host.recitedFinish(id, flags: RecitedSwitch.flags)
-        if completed {
-            lastRecited = (id, r)
+            feedGate.close(id)
+            ended = (id, host)
         } else {
-            QuranLab.cloud?.analytics.recitedDropped(id)
+            ended = nil
+        }
+        recitedHost = nil
+        guard let ended else { return }
+        let decision = RecitedDecision(take: ended.take, host: ended.host)
+        if completed {
+            lastRecited = (ended.take, decision)
+        } else {
+            decision.drop()
         }
     }
 
@@ -1272,5 +1373,38 @@ actor TajweedRecognizer {
         let frames = head.frameMs == 40 ? take.n40 : take.n20
         _ = frames
         return try TajweedRanking.rank(take[head], head: head, k: k, names: names)
+    }
+}
+
+/// The journal's take that the Neural Engine's queued feeds belong to. `qlc_recited_feed_stream`
+/// names no take, so a feed checks, on the accelerator's queue right before it runs, that its take is still the one open
+/// in the journal, and holds the gate while it feeds (a close waits for a feed under way). A feed of a take that ended
+/// (its end's feed timed out and ran late) or of a take before is dropped, never fed into whatever take is open.
+final class RecitedFeedGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var live: UInt64?
+
+    /// The take `id` opened in the journal.
+    func open(_ id: UInt64) {
+        lock.lock()
+        live = id
+        lock.unlock()
+    }
+
+    /// The take `id` closed: its feeds still queued are dropped.
+    func close(_ id: UInt64) {
+        lock.lock()
+        if live == id { live = nil }
+        lock.unlock()
+    }
+
+    /// Runs `body` (a feed of take `id`) only while `id` is the open take; false when it was dropped.
+    @discardableResult
+    func feed(_ id: UInt64, _ body: () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard live == id else { return false }
+        body()
+        return true
     }
 }

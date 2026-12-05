@@ -5,9 +5,8 @@ import XCTest
 
 /// SDK 4.0.5, contract section 35 on the SDK's real HTTP code: the installer, the CDN client and URLSession against
 /// loopback hosts that pace their answers (`HostServer.paced`, a rate per host and a link shared by all, as the
-/// reference simulator models them), with the contract's constants. Each case is the simulator's trace of the same
-/// rates (`tools/split40.py` `Sim`, sized on 2026-11-23): what the decide starts, cuts and counts, and when the file is
-/// whole and right.
+/// reference simulator models them), with the contract's constants. Each case is the contract simulator's trace of the
+/// same rates: what the decide starts, cuts and counts, and when the file is whole and right.
 final class SplitHookTests: XCTestCase {
     static let mib = 1 << 20
     static let weights = "layers.zfw.qle"
@@ -164,9 +163,16 @@ final class SplitHookTests: XCTestCase {
     /// 35.11 item 2 (the simulator's `throttled`: the first host at 1 MB/s, the second at 10 MB/s, 20 MiB): the second
     /// host takes the tail at 5.5 s, a server-bound verdict, P the second host, done well before one host's 21 s; the
     /// file whole and right, its hash still made as its bytes were joined.
+    /// The decide's clock is the first host's own: the bytes its pacer let go, at its 1 MB/s. A machine that reads
+    /// slower than the hosts send (a shared CI runner) slows both hosts alike, so the verdict measures the hosts as the
+    /// simulator does, never the machine; on the wall clock such a machine read the two hosts no faster than the first
+    /// alone, and the decide rightly judged that phone-bound.
     func testAThrottledHostGetsASecondHostForItsTail() async throws {
         let size = 20 * Self.mib
         let pa = Pacer(1_000_000), pb = Pacer(10_000_000)
+        let wall = SplitClock.source.withLock { $0 }
+        SplitClock.source.withLock { $0 = { Int(pa.sent() / 1000) } }
+        defer { SplitClock.source.withLock { $0 = wall } }
         let rig = try Rig(weights: size) { host, r, data in
             HostServer.file(r, data: data, pacers: host == "a" ? [pa] : [pb])
         }
@@ -189,7 +195,8 @@ final class SplitHookTests: XCTestCase {
         XCTAssertTrue(rig.trace.withLock { $0 }.contains { $0.contains("verdict(kind: \"server_bound\"") })
         XCTAssertEqual(rig.settled.withLock { $0 }.last, rig.b.origin, "P is the second host")
         XCTAssertEqual(rig.p, rig.b.origin, "P stays the second host: the first host's cut answer does not take it back")
-        XCTAssertLessThan(seconds, 15, "well before one host's 21 s")
+        // the first host's own time at the end: the bytes it sent at its 1 MB/s
+        XCTAssertLessThan(Double(pa.sent()) / 1_000_000, 15, "well before one host's 21 s")
         XCTAssertEqual(PartHasher.readAgain.withLock { $0 }, readAgain, "the hash was made as the bytes were written and joined")
         // SDK 4.0.5 (38.8): the second host's range of this call is no kept byte and no system's carrier
         let report = rig.report.withLock { $0 }
@@ -298,10 +305,10 @@ final class SplitHookTests: XCTestCase {
         XCTAssertTrue(rig.counts.withLock { $0 }.isEmpty)
     }
 
-    /// The same install with every thread of the shared global queue parked. In the full runs of 2026-11-23 from 17:06
-    /// to 19:02 every test of this class failed so after 70 s (`the host sent no byte before an answer within 10 s`):
-    /// the hosts logged each request and none of their paced answers started. These tests now need nothing of that
-    /// queue (`HostServerTests.testAPacedAnswerGoesOutWhileTheSharedPoolIsParked`).
+    /// The same install with every thread of the shared global queue parked. In full suite runs every test of this
+    /// class once failed so after 70 s (`the host sent no byte before an answer within 10 s`): the hosts logged each
+    /// request and none of their paced answers started. These tests now need nothing of that queue
+    /// (`HostServerTests.testAPacedAnswerGoesOutWhileTheSharedPoolIsParked`).
     func testTheHostsAnswerWithTheSharedPoolParked() async throws {
         let size = 8 * Self.mib
         let rig = try Rig(weights: size) { _, r, data in HostServer.file(r, data: data, pacers: []) }
@@ -366,7 +373,7 @@ final class ManifestHedgeTests: XCTestCase {
 }
 
 /// SDK 4.0.5 (35.8): Client start-up never waits for the connection type. The path monitor is started and the type is
-/// `other` until its first answer. Red on addb9a2, where `begin` waited up to 0.1 s for that answer.
+/// `other` until its first answer. Before this fix `begin` waited up to 0.1 s for that answer.
 final class NetworkTypeStartTests: XCTestCase {
     override func tearDown() {
         NetworkType.starter.withLock { $0 = nil }
@@ -468,7 +475,7 @@ final class SplitTelemetryTests: XCTestCase {
     override func setUp() { AnalyticsStore.sendsSplitFields.withLock { $0 = true } }
     override func tearDown() { AnalyticsStore.sendsSplitFields.withLock { $0 = false } }
 
-    /// 35.9 (on 11-23 the server did not take the five fields yet): off by default, the entries leave
+    /// 35.9 (for a server that does not take the five fields yet): off by default, the entries leave
     /// them out and keep the counts; on, every entry has them.
     func testTheFieldsWaitForTheServer() throws {
         AnalyticsStore.sendsSplitFields.withLock { $0 = false }

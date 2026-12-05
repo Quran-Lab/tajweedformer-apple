@@ -60,7 +60,7 @@ protocol InstallKeychains {
 /// else. On macOS the same first. A Mac process without an application identifier (an unsigned or ad hoc signed
 /// binary, a command-line tool, an app signed without a provisioning profile) cannot keep an item there: that
 /// keychain answers its read with `errSecItemNotFound` (-25300), as if there were no item, and only its add with
-/// `errSecMissingEntitlement` (-34018) (measured on the CI's Mac runner, whose test process is such a process). Such a
+/// `errSecMissingEntitlement` (-34018) (measured on a CI Mac runner, whose test process is such a process). Such a
 /// process keeps its key in a file of the SDK's folder, as the protected model's install key (README). Its reads look
 /// in that file, then in the Mac's login keychain (where 3.1.0 to 4.0.1 kept the key), read without any UI. Every
 /// other answer of the data protection keychain is a failure (`storage_failed`).
@@ -68,10 +68,10 @@ protocol InstallKeychains {
 /// Until 3.1.0 the login keychain was read only after a read refused with `errSecMissingEntitlement`, which such a
 /// process never gets: every start found no key, wrote a new one, and deleted and downloaded the model again.
 /// Tried before (3.1.0 to 4.0.1): a new key of such a process went to the login keychain. Over SSH, where the login
-/// keychain is locked, that add waited on the keychain's unlock prompt that nobody answers (245 s, the example run as a
-/// command-line program on the Mac, 2026-11-21), then failed `storage_failed` (-60006). From 4.0.2 the SDK never
+/// keychain is locked, that add waited on the keychain's unlock prompt that nobody answers (245 s for a
+/// command-line program on a Mac), then failed `storage_failed` (-60006). From 4.0.2 the SDK never
 /// writes the login keychain, and its reads of it never show UI (an LAContext that does not allow interaction: such a
-/// call answers `errSecInteractionNotAllowed` at once, measured on that Mac over SSH for a read, an add and a delete).
+/// call answers `errSecInteractionNotAllowed` at once, measured on a Mac over SSH for a read, an add and a delete).
 struct KeychainInstallKeyStore: InstallKeyStoring {
     static let defaultService = "quranlab.sdk"
     static let defaultAccount = "quranlab.model.install.key"
@@ -123,8 +123,8 @@ struct KeychainInstallKeyStore: InstallKeyStoring {
     /// One login keychain read at a time: the keychain's interaction switch below is the whole process's.
     private static let loginReads = NSLock()
 
-    /// The login keychain read, never interactive and never longer than `loginReadLimit`. macOS 26 (the CI's runner,
-    /// 2026-11-26) still shows the legacy file keychain's "confirm access" dialog for an item another code signature
+    /// The login keychain read, never interactive and never longer than `loginReadLimit`. macOS 26 (seen on a CI
+    /// runner) still shows the legacy file keychain's "confirm access" dialog for an item another code signature
     /// made, LAContext.interactionNotAllowed in the query notwithstanding: SecItemCopyMatching then waited in securityd
     /// for an answer nobody gives (InstallKeychainTests, the whole test process for an hour). So the keychain's own
     /// switch is off around the read (SecKeychainSetUserInteractionAllowed, restored after; process-wide, hence the

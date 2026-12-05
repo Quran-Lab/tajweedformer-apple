@@ -555,7 +555,7 @@ struct ManifestVerifier: Sendable {
         self.requireSignature = requireSignature
     }
 
-    /// Quran Lab's manifest signing key (the public half of qlab-cdn's and qlab-api's MANIFEST_SIGNING_KEY, key id
+    /// Quran Lab's manifest signing key (the public half of the key the CDN and the API sign with, key id
     /// 660a07197c4808da). Signs the CDN file list, model manifests and the per-app config.
     static let quranLabPublicKey = Data([
         0xfc, 0x02, 0xfb, 0xd9, 0x06, 0x60, 0x8e, 0xbc, 0x20, 0x6a, 0x37, 0x1d, 0x8e, 0x61, 0xc1, 0x06, 0x2e, 0xa5, 0x55, 0x77, 0x8b, 0x44, 0xb1, 0xac, 0x83, 0x40, 0x61, 0x04, 0x3a, 0xee, 0x4a, 0x33

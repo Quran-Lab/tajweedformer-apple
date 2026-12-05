@@ -1,3 +1,7 @@
-The Core's pin check (its tools/pin_check.c): the production V4
-4.0.0 manifest as the CDN serves it (signed by Quran Lab's production key, key id ad6879dd), the same with one byte
-changed, and a manifest signed by the contract's test key. Public files; no key.
+The inputs of the Core's pin check, for CoreReleasePinTests. Public files; no key.
+- prod_v4_manifest.json: the production V4 4.0.0 manifest as the CDN serves it, signed by Quran Lab's production key
+  (key id ad6879dd). SHA-256 33638dc8dcbbbb51010ee502cb48e1e43beab19a3eac153daee9db5c20daf268.
+- prod_v4_manifest_changed.json: the same with one byte changed.
+  SHA-256 ce6d98606adde64d953968cf398e7f658025a5824736b3e2eb1af25a7ca802f7.
+- test_signed_manifest.json: a manifest signed by the contract's test key.
+  SHA-256 225aae5362d9ad996a5c0e812083c485a4b9a1d2a652ac8118c2674aed6bc435.

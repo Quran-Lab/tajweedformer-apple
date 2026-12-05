@@ -234,7 +234,7 @@ struct SystemClocks: CoreClocks {
     }()
 }
 
-/// SDK 4.0.5 (spec fix 17, 11-25): the boot id handed to the Core stays the one the last launch handed it while the
+/// SDK 4.0.5 (spec fix 17): the boot id handed to the Core stays the one the last launch handed it while the
 /// boot clock has not gone back since. On iOS 18 `kern.bootsessionuuid` is refused, so the id came from
 /// `kern.boottime`'s seconds, which move at every calendar correction; Core c3 took each change for a reboot and added
 /// the whole uptime to its clock: a held lease expired and fresh leases came refused as expired. With the id kept, c3
@@ -460,7 +460,7 @@ final class CorePlatform: @unchecked Sendable {
         t.signals = hardware ? 0 : 16
         // 18.4.7: the device-bound seal and counter only where the Keychain keeps them; else none, and the Core seals
         // under its release key (as the C SDK where a container has no machine id). Before, a refused Keychain made every
-        // save fail: no state at all, a new lease at every start, and no open offline (the first Mac run, 11-18)
+        // save fail: no state at all, a new lease at every start, and no open offline (seen on a Mac)
         guard sealed else { return t }
         t.state_seal = { u, input, n, out, outN in
             guard let me = CorePlatform.me(u), let input, let out, let outN,

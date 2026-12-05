@@ -157,7 +157,7 @@ final class FileHosts: @unchecked Sendable {
         switch Self.answerClass(e) {
         case .some(.refused): answered(path, .refused)
         case .some(.slowDown):
-            // SDK 4.0.2 (28.7, contract 7cdb1ee): a 429 the SDK held without a request is the call's answer, and no
+            // SDK 4.0.2 (28.7): a 429 the SDK held without a request is the call's answer, and no
             // host answered it: no host of `fallback`, no failover, and `P` stays where it was
             if case .rejected(_, _, let message, _) = e, message.hasPrefix(RetryAfterHolds.heldMessage) { return }
             answered(path, .slowDown)

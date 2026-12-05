@@ -2,7 +2,7 @@ import Foundation
 
 /// The SDK's own version, sent in registration, events and issue reports.
 enum SDKInfo {
-    static let version = "4.0.5"
+    static let version = "4.1.0"
     /// Where the SDK runs: the one sentence every `runtime_unsupported` error ends its fix with. It says what the
     /// README's "Before you start" says.
     static let minimum = "iOS 15 or macOS 12 or later, on Apple silicon (an arm64 device, the arm64 simulator or an arm64 Mac)"
@@ -72,7 +72,7 @@ struct AppIdentity: Sendable, Hashable {
                            build: info["CFBundleVersion"] as? String)
     }
 
-    /// Contract section 27.1 (564c144), the one cleaning of `app_version` and `app_build` on every platform, in order:
+    /// Contract section 27.1, the one cleaning of `app_version` and `app_build` on every platform, in order:
     /// keep only the ASCII characters `0-9 A-Z a-z . + -`; drop `.`, `+` and `-` from the start; keep the first 32.
     /// ` 7.1 (beta)` is `7.1beta`, `-7.1` is `7.1`, `7.1-` and a letter outside ASCII is `7.1-`, `...` is empty. (4.0.0 kept any Unicode letter or
     /// digit, and no leading sign was dropped.)

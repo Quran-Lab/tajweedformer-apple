@@ -276,7 +276,7 @@ final class SharingConsentPersistTests: XCTestCase {
         "consentVersion":"share-2026-11-09","guardian":true,"sharedOnce":true,"consentCount":1,"deleting":false}
         """
 
-    /// Never re-ask consent (Quran Lab's permanent rule; 26.1 item 4 and 26.4): a 3.x yes stored with `guardian`
+    /// Never re-ask consent (a fixed rule; 26.1 item 4 and 26.4): a 3.x yes stored with `guardian`
     /// true is a grant like any other under 4.0. It reads as granted; sharing goes on with no pause and no ask (at
     /// start, after many takes, at the app's own moment, after a restart); every recording carries the version the
     /// learner agreed to; and every write of the state puts the field back exactly as it came: 4.0 never reads it and

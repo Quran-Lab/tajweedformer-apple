@@ -22,6 +22,16 @@ here. The names are those of the four TajweedFormer SDKs. Start with the README'
 | [`TajweedTokens`](#tajweedtokens) | The model's vocabulary (tokens.txt). |
 | [`TajweedCalibration`](#tajweedcalibration) | calibration.json exactly as the model ships it (format `quranlab.tajweed-calibration/1`): the thresholds and weights Quran Lab measured for this model, for an app's own judge. |
 | [`TajweedReference`](#tajweedreference) | The expected units of each ayah, as data: a lookup by surah and ayah. |
+| [`TajweedReferenceWord`](#tajweedreferenceword) | One phonetic word of an ayah. |
+| [`TajweedReferenceUnitFlags`](#tajweedreferenceunitflags) | What the reference expects at one unit of a word. |
+| [`TajweedReferenceMadd`](#tajweedreferencemadd) | One madd entry of a word: a long vowel (or a length riding on a consonant) and the counts it may have. |
+| [`TajweedReferenceForm`](#tajweedreferenceform) | One legal form of a word: its units (no word bar) under its boundary states. |
+| [`TajweedReferenceCrossAyah`](#tajweedreferencecrossayah) | The forms read in wasl across an ayah's two boundaries. |
+| [`TajweedMaddClass`](#tajweedmaddclass) | The class of a madd entry. |
+| [`TajweedMaddKind`](#tajweedmaddkind) | Whether a madd entry's length is fixed or free. |
+| [`TajweedFormStart`](#tajweedformstart) | How a form of a word begins: after a stop or at the start (`ibtida`), or continuing a reading (`wasl`). |
+| [`TajweedFormEnd`](#tajweedformend) | How a form of a word ends: a stop follows (`waqf`), or the reading goes on (`wasl`). |
+| [`TajweedFormMode`](#tajweedformmode) | The form's ending: `plain` exactly when it ends in wasl; at a stop `sukun`, `rawm` or `ishmam`. |
 | [`TajweedClip`](#tajweedclip) | A short recitation that ships with the model, for running without a microphone. |
 | [`TajweedSharing`](#tajweedsharing) | Sharing recitations with Quran Lab, reached through `client.sharing`. |
 | [`TajweedAnalytics`](#tajweedanalytics) | Counters the app reports about its own judge. |
@@ -92,7 +102,7 @@ One verified model build on this device: its version, contexts, tokens, calibrat
 - `public func chunkMs(_ context: String) throws(TajweedError) -> Int`: The length of a chunk of `context`, in milliseconds.
 - `public var tokens: TajweedTokens`: The vocabulary: token names and ids, the blank and the word bar.
 - `public var calibration: TajweedCalibration?`: calibration.json as shipped: read-only data for an app's own judge. The SDK never applies it. Nil when the folder has none.
-- `public var reference: TajweedReference?`: The expected units of each ayah, read-only data for an app's own judge; nil when this build ships none. The table is not part of the model's download: `reference.fetch()` brings it, once. SDK 4.0: the table is encrypted and only the Core reads it, at the first `units` call after the model opened (it needs the lease then).
+- `public var reference: TajweedReference?`: The reference data of each ayah, read-only data for an app's own judge: its units, and (SDK 4.1.0) its words with their flags, madd entries and forms (`words`, `crossAyah`, `names`). Not part of the model's download: `reference.fetch()` brings it, once. Nil when there is none for this model: SDK 4.1.0, there is when the config names a reference pack for the model's tokens, a stored pack has them, or the build ships its own table (encrypted, read by the Core at the first `units` call after the model opened, with the lease).
 - `public var sampleClips: [TajweedClip]`: Short recitations to run without a microphone (`listen(from:)`): the folder's self-test clips, else the three clips the SDK carries.
 - `public var backend: TajweedBackend`: The Backend the next take of the engine the Model holds now runs on: the engine of its last Session or `prepare(options:)` (`cpu` before either). A Session with other options gets its own engine, which may start elsewhere: await `prepare(options:)` with a take's options before the take to have its engine loaded and warm. The stage says where the Neural Engine's build stands: `downloading`, `compiling` and `testing` while it is promoted, `loading` while a build promoted earlier is loaded again, `promoted` once takes run on it, `demoted` with a reason (`not_attested`: this install is not attested by App Attest, so it runs on the CPU engine). An engine of `backend: .cpu` reads `cpu`: its takes always run on the CPU engine.
 - `public func listen(options: TajweedSessionOptions = TajweedSessionOptions()) async throws(TajweedError) -> TajweedSession`: A Session fed by the SDK's microphone: asks for the permission, captures at the device's rate and carries that rate to the Session. Interruptions, route changes and the app leaving the foreground are handled and reported on `session.events`. Throws `microphone_denied` when the permission is refused. Nothing is captured before this call or after the take ends.
@@ -117,7 +127,7 @@ One take: audio in, chunks and events out, the take's Heads at the end. There ar
 - `public func finish() async throws(TajweedError) -> TajweedHeads`: Ends the take and returns its Heads. On a `listen` Session it also stops the microphone. After a take that ended by itself (an `ended` event) it returns that take's Heads; after `cancel()` it throws `cancelled`.
 - `public func cancel() async`: Ends the take and keeps nothing.
 - `public var backend: TajweedBackend`: The Backend in force for this take.
-- `public func reportRecited(surah: Int, ayahFrom: Int, ayahTo: Int, outcome: TajweedRecitedOutcome? = nil, perAyah: [Int: TajweedRecitedOutcome] = [:]) throws(TajweedError)`: Where the learner recited in this take, and optionally whether the app's own judge found it correct, for the app's statistics on sdk.quranlab.ai. The SDK counts the ayat of each take by itself; where it could not tell, it uses this report for that take, and a take is never counted twice. `outcome` applies to every ayah of the range that `perAyah` does not name; neither given, the take is reported as recited and judged nothing (17.9). These numbers are the app's own judgement: the SDK does not judge a recitation. One report per take: a later call replaces an earlier one; it is used when the take ends with its Heads, or at once when that take has already ended. A take that was cancelled or failed counts none. Anything outside the rules (a surah or ayah out of range, a `perAyah` ayah outside the range, mistakes outside 1 to 1000, more than 8 rules, a rule id that is not `^[a-z][a-z0-9_]{0,23}$`) is `invalid_argument` and nothing is sent.
+- `public func reportRecited(surah: Int, ayahFrom: Int, ayahTo: Int, outcome: TajweedRecitedOutcome? = nil, perAyah: [Int: TajweedRecitedOutcome] = [:]) throws(TajweedError)`: Where the learner recited in this take, and optionally whether the app's own judge found it correct, for the app's statistics on sdk.quranlab.ai. A take is counted once: with this report when the app makes one during the take, within 30 seconds after it or before the next take starts; otherwise the SDK works out the ayat of the take by itself. A report in time is used as it is, and the SDK does not search the take's ayat then (SDK 4.1.0; until 4.0.5 the SDK's own search ran first and outranked it). `outcome` applies to every ayah of the range that `perAyah` does not name; neither given, the take is reported as recited and judged nothing (17.9). These numbers are the app's own judgement: the SDK does not judge a recitation. One report per take: a later call replaces an earlier one; it is used when the take ends with its Heads, or at once when that take has already ended. A take that was cancelled or failed counts none. Anything outside the rules (a surah or ayah out of range, a `perAyah` ayah outside the range, mistakes outside 1 to 1000, more than 8 rules, a rule id that is not `^[a-z][a-z0-9_]{0,23}$`) is `invalid_argument` and nothing is sent.
 
 ## TajweedSessionOptions
 
@@ -367,8 +377,137 @@ public struct TajweedReference: Sendable
 The expected units of each ayah, as data: a lookup by surah and ayah. The SDK never aligns them, never compares them with a take and never reads them itself.
 
 - `public var isDownloaded: Bool`: Whether the table is on this device.
-- `public func fetch() async throws(TajweedError)`: Downloads and verifies the table, once. Later calls return at once.
+- `public func fetch() async throws(TajweedError)`: Downloads and verifies the reference data, once. Later calls return at once. SDK 4.1.0: the public reference pack the config names (about 1 MB), kept on the device for every model and build and kept when models are removed; with no pack named, the build's own table as before.
 - `public func units(surah: Int, ayah: Int) throws(TajweedError) -> (units: [Int], wordStarts: [Int])`: The unit ids of an ayah and the index of the first unit of each word. Throws `reference_missing` before `fetch()`, and `invalid_argument` for a surah or ayah that does not exist.
+- `public func words(surah: Int, ayah: Int) throws(TajweedError) -> [TajweedReferenceWord]`: SDK 4.1.0: the ayah's phonetic words, in order: each with its units, what the reference expects at each unit, its madd entries and every legal form of it. Read from the reference pack with no lease and no network; the first call reads a few megabytes, so call it off the main thread. `reference_missing` before `fetch()` (its cause says why), `invalid_argument` for a surah or ayah that does not exist. Data for the app's own judge: the SDK never compares it with what was heard.
+- `public func crossAyah(surah: Int, ayah: Int) throws(TajweedError) -> TajweedReferenceCrossAyah`: SDK 4.1.0: the forms read in wasl across the ayah's two boundaries (the first word's from the previous ayah, the last word's into the next), as in `words`.
+- `public func names() throws(TajweedError) -> [String]`: SDK 4.1.0: the names of the khilaf readings (wajh) the forms of `words` name, in id order.
+
+## TajweedReferenceWord
+
+```swift
+public struct TajweedReferenceWord: Sendable, Hashable
+```
+
+One phonetic word of an ayah.
+
+- `public let index: Int`: The 0-based word, as `units()` numbers them.
+- `public let offset: Int`: The index in `units()` of the word's first unit.
+- `public let units: [Int]`: The word's units in the canonical reading: tokens.txt ids, no word bar. The bar after the word (all but the last) is `units()[offset + units.count]`.
+- `public let flags: [TajweedReferenceUnitFlags]`: One per unit.
+- `public let madd: [TajweedReferenceMadd]`: The word's madd entries, in unit order.
+- `public let forms: [TajweedReferenceForm]`: Every legal form of the word, in the table's order, cross-ayah forms last.
+- `public let stoppableAfter: Bool`: A stop may follow this word (false between the letter names of a muqatta'at word).
+
+## TajweedReferenceUnitFlags
+
+```swift
+public struct TajweedReferenceUnitFlags: Sendable, Hashable
+```
+
+What the reference expects at one unit of a word. Each class is the index of the head of the same name.
+
+- `public let geminate: Bool`: A shadda: the unit is the single consonant, held.
+- `public let qalqalahSite: Bool`: A qalqalah site of the release check: b, j, d, T or q with no vowel after it.
+- `public let qalqalah: Int`: 0 none, 1 sughra, 2 kubra (`attr_qalqalah`).
+- `public let ghunna: Int`: 0 none, 1 plain, 2 mushaddadah, 3 ikhfa, 4 idgham with ghunna (`attr_ghunna`).
+- `public let tafkheem: Int`: 0 thin, 1 heavy, 2 low heavy (`attr_tafkheem`).
+
+## TajweedReferenceMadd
+
+```swift
+public struct TajweedReferenceMadd: Sendable, Hashable
+```
+
+One madd entry of a word: a long vowel (or a length riding on a consonant) and the counts it may have.
+
+- `public let unit: Int`: The index in the word's `units`.
+- `public let maddClass: TajweedMaddClass`
+- `public let kind: TajweedMaddKind`
+- `public let allowed: [Int]`: The counts the rules allow, ascending, each 0 to 7.
+- `public let accepted: [Int]`: The counts a judge accepts, ascending (it may hold counts `allowed` does not).
+- `public let canonical: Int`: The count of the canonical reading.
+- `public let maddLetter: Bool`: The unit is a long vowel on a madd letter (alef, waw or yeh madd, alef imala): the madd ladder applies only to these.
+
+## TajweedReferenceForm
+
+```swift
+public struct TajweedReferenceForm: Sendable, Hashable
+```
+
+One legal form of a word: its units (no word bar) under its boundary states.
+
+- `public let start: TajweedFormStart`
+- `public let end: TajweedFormEnd`
+- `public let mode: TajweedFormMode`
+- `public let crossAyah: Bool`: The form is read in wasl across the ayah's boundary (only the first and the last word have such forms).
+- `public let wajh: String?`: The khilaf reading the form belongs to, one of `names()`, or nil.
+- `public let units: [Int]`
+
+## TajweedReferenceCrossAyah
+
+```swift
+public struct TajweedReferenceCrossAyah: Sendable, Hashable
+```
+
+The forms read in wasl across an ayah's two boundaries.
+
+- `public let previous: [TajweedReferenceForm]`: The first word's forms read on from the previous ayah (each starts in wasl); empty for a surah's first ayah.
+- `public let next: [TajweedReferenceForm]`: The last word's forms read on into the next ayah (each ends in wasl); empty for a surah's last ayah.
+
+## TajweedMaddClass
+
+```swift
+public enum TajweedMaddClass: String, Sendable, Hashable, CaseIterable
+```
+
+The class of a madd entry.
+
+- `case fixed2`: tabee'i, badal, ewad: 2 counts.
+- `case muttasil`
+- `case free`: munfasil, aared, silah kubra.
+- `case lazim`
+- `case consonantLength = "consonant_length"`: A leen or ghunna length riding on a consonant, not on the madd ladder.
+
+## TajweedMaddKind
+
+```swift
+public enum TajweedMaddKind: String, Sendable, Hashable, CaseIterable
+```
+
+Whether a madd entry's length is fixed or free.
+
+- `case fixed, free`
+
+## TajweedFormStart
+
+```swift
+public enum TajweedFormStart: String, Sendable, Hashable, CaseIterable
+```
+
+How a form of a word begins: after a stop or at the start (`ibtida`), or continuing a reading (`wasl`).
+
+- `case ibtida, wasl`
+
+## TajweedFormEnd
+
+```swift
+public enum TajweedFormEnd: String, Sendable, Hashable, CaseIterable
+```
+
+How a form of a word ends: a stop follows (`waqf`), or the reading goes on (`wasl`).
+
+- `case waqf, wasl`
+
+## TajweedFormMode
+
+```swift
+public enum TajweedFormMode: String, Sendable, Hashable, CaseIterable
+```
+
+The form's ending: `plain` exactly when it ends in wasl; at a stop `sukun`, `rawm` or `ishmam`.
+
+- `case plain, sukun, rawm, ishmam`
 
 ## TajweedClip
 

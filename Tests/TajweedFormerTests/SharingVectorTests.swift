@@ -178,7 +178,7 @@ final class SharingVectorTests: XCTestCase {
         try Data(readme.utf8).write(to: dir.appendingPathComponent("README.md"))
     }
 
-    // MARK: the cross-SDK vectors from quranlab-local
+    // MARK: the cross-SDK vectors
 
     static func vectors() throws -> URL {
         try XCTUnwrap(Bundle.module.url(forResource: "sharing_vectors", withExtension: nil, subdirectory: "Fixtures"))

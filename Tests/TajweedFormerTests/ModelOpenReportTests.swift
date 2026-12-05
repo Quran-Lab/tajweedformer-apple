@@ -3,7 +3,7 @@ import QuranLabCore
 import XCTest
 @testable import TajweedFormer
 
-/// Gate C (the first 24 hours of SDK 4.0, 2026-11-20), for every native SDK: when the Core fails a model open the
+/// Seen in SDK 4.0's first day, for every native SDK: when the Core fails a model open the
 /// error report names the Core's status in `error_code` (`busy`, `nomem`, `engine`, `arg`), reason `memory` for
 /// `nomem` (ERRORS_40 24.3 `model_open`, 24.4 rule 4: the app gets `engine_failed`, "not enough memory"); and a Model
 /// that `client.model()` opened and does not hand out is closed, never dropped open.
@@ -48,7 +48,7 @@ final class ModelOpenReportTests: XCTestCase {
         }
     }
 
-    /// ERRORS_40 24.3 at 7f097b9: errors_40.json's `core_open`, each Core status that fails `qlc_model_open` (Apple
+    /// ERRORS_40 24.3: errors_40.json's `core_open`, each Core status that fails `qlc_model_open` (Apple
     /// answers engine_failed for all four) to the report's reason and error_code and the app's code.
     func testTheCoreOpenVector() throws {
         let cases = try XCTUnwrap(try V40.json("errors_40.json")["core_open"] as? [[String: Any]])

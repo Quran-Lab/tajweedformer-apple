@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.5 (spec fix 17, 11-25): the boot id handed to the Core stays the last launch's while the boot clock has not
+/// SDK 4.0.5 (spec fix 17): the boot id handed to the Core stays the last launch's while the boot clock has not
 /// gone back (`StickyBootID`). iOS 18 refuses `kern.bootsessionuuid`, the derived id then follows `kern.boottime`'s
 /// seconds, which move without a reboot, and Core c3 added the whole uptime at each change.
 final class StickyBootIDTests: XCTestCase {

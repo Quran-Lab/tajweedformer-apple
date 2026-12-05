@@ -366,6 +366,46 @@ final class ContinuityResumeTests: XCTestCase {
         XCTAssertTrue(NoWaitHarness.installed.withLock { $0 }.contains(frames), "and it is in")
     }
 
+    /// SDK 4.1.0: a Core ML build's download that fails is counted with its real class and the bytes it brought (to
+    /// 4.0.5: 0 bytes always); the network cut it here (no answer after 600 bytes), so `network`.
+    func testAFailedCoreMLDownloadCountsItsClassAndItsBytes() async throws {
+        try XCTSkipUnless(DownloadProfile.osRunsCoreML, "no Core ML build is fetched here (AcceleratorGate)")
+        NoWaitHarness.setUp(connection: .unmetered)
+        let storage = CloudFixtures.storage()
+        let build = try TwoContextBuild.manifest(accelerator: true)
+        Self.serve(build)
+        let client = try NoWaitHarness.client(storage)
+        defer { client.close() }
+        try await client.prefetch()
+        let cloud = try XCTUnwrap(QuranLab.cloud)
+        let installed = try await ModelStore.standard.resolve(.v4_0, sources: [.cache], context: nil)
+        let coreml = TwoContextBuild.acceleratorFiles[0].path
+        let config = CloudFixtures.config(models: ["Quran-Lab/tajweedformer-v4": build.build])
+        let first = Locked(true)
+        StubProtocol.reset(CloudFixtures.server(config: config, extra: { (s: StubProtocol.Seen) -> StubProtocol.Reply? in
+            guard let p = TwoContextBuild.path(s) else { return nil }
+            if p == ModelManifest.fileName { return StubProtocol.Reply(status: 200, headers: ["content-type": "application/json"], body: build.data) }
+            guard let d = TwoContextBuild.data(p) else { return StubProtocol.Reply(status: 404) }
+            guard p == coreml else { return ModelDownloadTests.served(s, data: d) }
+            // the first request brings 600 bytes and the connection drops; every later one gets no answer at all
+            guard first.withLock({ (f: inout Bool) -> Bool in defer { f = false }; return f }) else { return .down }
+            var reply = ModelDownloadTests.served(s, data: d)
+            reply.breakAfter = 600
+            return reply
+        }))
+        do {
+            _ = try await cloud.updater.installAccelerator(installed, context: "c16_l64")
+            XCTFail("the download cannot end ready")
+        } catch {
+            XCTAssertFalse(CoreFailure.isBusy(error))
+        }
+        let day = try XCTUnwrap(cloud.analytics.pending.first)
+        let entry = try XCTUnwrap(day.downloads.first { $0.key.hasSuffix("|apple-coreml") }?.value)
+        XCTAssertEqual(entry.failed, 1)
+        XCTAssertEqual(entry.failureReasons, ["network": 1])
+        XCTAssertGreaterThanOrEqual(entry.bytes, 600, "the bytes it brought")
+    }
+
     /// 38.5: nothing owed, nothing at the start (13.4: a first download waits for the app's call); a refusal held
     /// removes the model files and the owed records, and nothing is requested.
     func testNothingOwedAndAStopHeldRequestNothing() async throws {

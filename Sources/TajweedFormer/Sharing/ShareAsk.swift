@@ -26,7 +26,7 @@ enum ShareAsk {
 
     // MARK: 20.3 the signed config
 
-    /// `share_ask` of the signed config as the SDK applies it. The defaults are Quran Lab's direction (11-15); the
+    /// `share_ask` of the signed config as the SDK applies it. The defaults are Quran Lab's; the
     /// bounds only ever make asking rarer.
     struct Config: Sendable, Equatable {
         var firstMinSessions = 3

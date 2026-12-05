@@ -199,10 +199,10 @@ final class LeaseNoAccelTests: XCTestCase {
         XCTAssertEqual(c.record?.attempts, 5)
     }
 
-    /// SDK 4.0.5 (ACCEL_40 21.2, 21.6; the developer report of 11-23): a lease without accelerator programs (an install
-    /// that is not attested, a command-line tool, a development key's) reads `not_attested` in `model.backend`, never
+    /// SDK 4.0.5 (ACCEL_40 21.2, 21.6; a developer report): a lease without accelerator programs (an install that is
+    /// not attested, a command-line tool, a development key's) reads `not_attested` in `model.backend`, never
     /// `denylist`, which is the config's deny list only. The telemetry names it `not_attested` too (the server takes
-    /// the 19th reason since 2026-11-23); with `sendsNotAttested` off it counts `denylist`, as 4.0.2 to 4.0.4 did.
+    /// it as the 19th reason); with `sendsNotAttested` off it counts `denylist`, as 4.0.2 to 4.0.4 did.
     func testALeaseWithoutProgramsReadsNotAttested() async {
         defer { AcceleratorController.sendsNotAttested.withLock { $0 = true } }
         XCTAssertTrue(AcceleratorController.sendsNotAttested.withLock { $0 }, "on: the server takes the reason")

@@ -282,7 +282,7 @@ extension ProtectedCoreTests {
     #endif
 
     /// A lease request on its way when a stop arrives on another request: the Core takes a verified lease even after a
-    /// stop (quranlab-core core.c:357), so the answer to a request sent before the stop is never handed to it. The model
+    /// stop, so the answer to a request sent before the stop is never handed to it. The model
     /// stays stopped, no lease is stored, and a restart with no network opens no model. (Android: Lease.kt:832.)
     func testALeaseAnsweredAfterAStopIsNeverTaken() async throws {
         let now = Int64(try XCTUnwrap(try V40.json("lease.json")["now"] as? Int))

@@ -214,6 +214,20 @@ final class AcceleratorExecutor: @unchecked Sendable {
         return true
     }
 
+    /// SDK 4.1.0: runs `body` on the queue, after the calls queued before it, and waits for it at most `timeout` seconds;
+    /// false when the executor was abandoned or `body` did not end in time.
+    @discardableResult
+    func perform(timeout: TimeInterval, _ body: @escaping @Sendable (any AcceleratorBackend) -> Void) -> Bool {
+        if abandoned { return false }
+        let done = DispatchSemaphore(value: 0)
+        let box = UncheckedBox(backend)
+        queue.async {
+            body(box.value)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + max(0.001, timeout)) == .success
+    }
+
     /// Resets the backend for a new take, on the queue, so it never overlaps a call; without `wait` the caller does
     /// not wait for it (the take's first call runs after it, in order).
     @discardableResult

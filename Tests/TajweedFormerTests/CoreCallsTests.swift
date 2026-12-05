@@ -3,9 +3,9 @@ import QuranLabCore
 import XCTest
 @testable import TajweedFormer
 
-/// The calls the Core gained between 932f419 and 4a5663c, as the SDK uses them: the named detail codes, the
-/// resampler and top-K (R8), the learner's days (R10), the recited result's fields (R5), the accelerator's lease check
-/// (R2). The parts that need no Core state run on any Core; the rest on the test release (ProtectedCoreTests).
+/// The newer calls of the Core, as the SDK uses them: the named detail codes, the resampler and top-K (R8), the
+/// learner's days (R10), the recited result's fields (R5), the accelerator's lease check (R2). The parts that need no
+/// Core state run on any Core; the rest on the test release (ProtectedCoreTests).
 final class CoreCallsTests: XCTestCase {
     // MARK: named detail codes
 

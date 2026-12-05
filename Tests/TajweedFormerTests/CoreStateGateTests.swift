@@ -134,8 +134,8 @@ final class CoreStateGateTests: XCTestCase {
         XCTAssertEqual(ToyCore.leaseAfterRestart(saved, key: "B"), "B", "the full lease loads after a restart")
     }
 
-    /// Without the gate on the Core in force (cc6dcc0's Android and 308e25f's Swift): the same two saves raise the counter
-    /// past the try's Core, and a restart over B finds an older state: no lease.
+    /// Without the gate on the Core in force (the Android and Swift SDKs before it): the same two saves raise the
+    /// counter past the try's Core, and a restart over B finds an older state: no lease.
     func testWithoutHoldingTheOldCoreTheNewStateLoadsAsOlder() {
         let saved = Saved()
         let a = ToyCore(key: "A", state: saved)

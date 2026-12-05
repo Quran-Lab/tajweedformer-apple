@@ -339,7 +339,7 @@ final class ProgressRelay: @unchecked Sendable {
 /// app's request before it ends there (`bytes=N-M`), and no byte of it is asked again.
 /// Tried before (to 4.0.1): fixed ranges of `rangeSize` (8 MiB) one after another, and the background session's
 /// tasks one per range: about 32 requests for an install of the default context's CPU set and the Core ML build,
-/// where one per file is 11 (CDN logs of 2026-11-21: Al Kitab, SDK 3.1.4).
+/// where one per file is 11 (SDK 3.1.4).
 struct ModelInstaller: Sendable {
     let source: any ModelFileSource
     let freeSpace: @Sendable (URL) -> Int64
@@ -367,8 +367,20 @@ struct ModelInstaller: Sendable {
     /// SDK 4.0.5 (38.8): told when a request of this install brings its first byte (`resume_ms` of the start's resume).
     var firstByte: (@Sendable () -> Void)?
     /// SDK 4.0.5 (38.5 item 2): awaited before the Core installs a file: the lease asked beside the transfer (the Core
-    /// installs nothing without the build's key). It throws the lease's failure.
+    /// installs nothing without the build's key). It throws the lease's failure. SDK 4.1.0: also the wait for a take
+    /// on the model in use to end (`ProtectedRuntime.awaitNoTake`).
     var beforeInstall: InstallGate?
+    /// SDK 4.1.0: told every byte this install brings (what `InstallReport.downloadedBytes` counts), also when it fails,
+    /// so a failed download says what it fetched.
+    var fetched: Locked<Int64>?
+    /// SDK 4.1.0: the Core installs nothing: each encrypted file's CDN form is kept on disk, whole and verified, and a
+    /// later install of the same files (this flag off) hands them to the Core without a download. An update's download
+    /// runs so while the build in use holds the Core's lease; its installs come after, in one window under its own
+    /// lease (`ProtectedRuntime.underLease`).
+    var holdInstalls = false
+    /// SDK 4.1.0: whether a CDN form the Core refuses as damaged is downloaded once more. Not in an
+    /// update's window: the Core's refusal there is the trial's outcome (44.4), and the window makes no download.
+    var redownloadRefused = true
 
     /// The partial files in `folder` and their sizes (for `keptAtStart`); a whole file on its way beside one counts for it
     /// (`takeBeside`).
@@ -809,6 +821,7 @@ struct ModelInstaller: Sendable {
                 }
                 have += joined
                 report.downloadedBytes += joined
+                fetched?.withLock { $0 += joined }
                 meter?.add(joined - metered)
                 continue
             }
@@ -963,8 +976,10 @@ struct ModelInstaller: Sendable {
             }
             // what is on disk now is what counts, however the request ended
             let onDisk = Self.sizeOnDisk(part)
-            report.downloadedBytes += restarted.withLock { $0 } ? onDisk : max(0, onDisk - before)
-            report.fetchedBytes += restarted.withLock { $0 } ? onDisk : max(0, onDisk - before)
+            let added = restarted.withLock { $0 } ? onDisk : max(0, onDisk - before)
+            report.downloadedBytes += added
+            fetched?.withLock { $0 += added }
+            report.fetchedBytes += added
             // SDK 4.0.5 (38.6): the file started over, the whole file in the partial file's place
             if restarted.withLock({ $0 }) { report.restarted[validator != nil ? "validator" : "other", default: 0] += 1 }
             have = onDisk
@@ -1074,7 +1089,7 @@ struct ModelInstaller: Sendable {
     /// context's keep table, the self-test set), fetched as every file is: the encrypted ones as their CDN form,
     /// installed by the Core to this device's form (`install`). The Core opens the program itself
     /// (`qlc_accel_prepare`, 18.5.6); the SDK never reads it. The full program only: the Core reads no QLPD1 delta
-    /// (quranlab-core hardening.md section 3).
+    /// (the Core's hardening rules).
     func installAccelerator(_ manifest: ModelManifest, profile: DownloadProfile,
                             into folder: URL) async throws(RecognizerError) -> InstallReport {
         let files = profile.appleFiles(manifest)
@@ -1096,10 +1111,15 @@ struct ModelInstaller: Sendable {
         return sha == f.localSHA256
     }
 
-    /// Room for `files` not on disk yet (stored and decoded bytes), with 64 MB to spare.
+    /// Room for `files` not on disk yet (stored and decoded bytes), with 64 MB to spare. SDK 4.1.0: an encrypted file
+    /// whose whole CDN form is on disk already (an update's, kept for its installs: `holdInstalls`) needs room for its
+    /// device form only.
     func checkSpace(_ files: [ModelManifest.File], in folder: URL) throws(RecognizerError) {
         let needed = files.filter { !Self.present($0, in: folder) }
-        let want = needed.reduce(Int64(0)) { $0 + $1.size + ($1.isEncrypted ? $1.deviceFormSize : $1.localSize) }
+        let want = needed.reduce(Int64(0)) { (n: Int64, f: ModelManifest.File) -> Int64 in
+            let stored = f.isEncrypted && Self.sizeOnDisk(folder.appendingPathComponent(f.path)) == f.size ? 0 : f.size
+            return n + stored + (f.isEncrypted ? f.deviceFormSize : f.localSize)
+        }
         let free = freeSpace(folder)
         guard free >= want + (64 << 20) else { throw .insufficientStorage(needed: want + (64 << 20), available: free) }
     }
@@ -1340,6 +1360,11 @@ struct ModelInstaller: Sendable {
     /// one file at a time or several.
     private func coreInstall(_ f: ModelManifest.File, cdn: URL, downloads: Int, in folder: URL, report: inout InstallReport,
                              meter: ProgressMeter?) async throws(RecognizerError) {
+        // SDK 4.1.0: an update's files wait on disk for their installs in one window (`holdInstalls`)
+        if holdInstalls {
+            if downloads == 0 { meter?.add(f.size) }
+            return
+        }
         // SDK 4.0.5 (38.5 item 2): a lease asked beside the transfer is answered before the Core installs a file
         if let beforeInstall { try await beforeInstall.run() }
         var cdn = cdn, downloads = downloads
@@ -1349,7 +1374,7 @@ struct ModelInstaller: Sendable {
                 if downloads == 0 { meter?.add(f.size) }
                 return
             } catch {
-                guard case .checksumMismatch = error, downloads < 2 else { throw error }
+                guard case .checksumMismatch = error, downloads < 2, redownloadRefused else { throw error }
                 // the file starts again: what was counted for it goes back
                 if downloads > 0 { meter?.add(-f.size) }
             }
@@ -1378,7 +1403,7 @@ struct ModelInstaller: Sendable {
         try? fm.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true)
         // SDK 4.0.5 (38.6): a whole file an earlier process left on its way beside the partial file takes its place
         if Self.takeBeside(part) { report.restarted["validator", default: 0] += 1 }
-        // the size on disk now: a URL's cached resource value made a resumed download start at 0 (3.1.5 e0ce1b5)
+        // the size on disk now: a URL's cached resource value made a resumed download start at 0 (3.1.5)
         var have = fm.fileExists(atPath: part.path) ? Self.sizeOnDisk(part) : -1
         if have > f.size {
             try? fm.removeItem(at: part)
@@ -1422,6 +1447,7 @@ struct ModelInstaller: Sendable {
                 hash.append(piece, at: have)
                 have += Int64(piece.count)
                 report.downloadedBytes += Int64(piece.count)
+                fetched?.withLock { $0 += Int64(piece.count) }
                 meter?.add(Int64(piece.count))
             }
             try h.synchronize()

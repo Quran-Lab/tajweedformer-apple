@@ -177,8 +177,8 @@ final class PreparationStopTests: XCTestCase {
 
     /// SDK 4.0.5: a sentinel an SDK before 4.0 wrote (3.1.4: `{key, stage}`, in the same file), found at the first
     /// launch after the app's update, is removed with nothing counted and nothing reported. 4.0.0 to 4.0.4 counted it
-    /// against the old key and reported `crash_on_last_run` with the bare evidence `{"exit":"unknown"}` (5 of the 8
-    /// incidents of 2026-11-24 and 11-25, one app's update from 3.1.4 to 4.0.2). Not compiled or run on 11-25 (no Mac).
+    /// against the old key and reported `crash_on_last_run` with the bare evidence `{"exit":"unknown"}` (seen after an
+    /// app's update from 3.1.4 to 4.0.2).
     func testASentinelOfAnSDKBefore40IsNotJudged() async throws {
         let c = h.controller(revision: "old")
         // the 3.x key (no program digest) and its record in the middle of an attempt, as 3.1.4 left them

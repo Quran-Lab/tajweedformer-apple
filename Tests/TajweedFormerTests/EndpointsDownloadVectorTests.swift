@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.1, contract section 28.4 (`sdk_4.0.0/ENDPOINTS_40.md`, vectors at 564c144): `endpoints_40.json`'s 13
+/// SDK 4.0.1, contract section 28.4 (`sdk_4.0.0/ENDPOINTS_40.md` and its vectors): `endpoints_40.json`'s 13
 /// `downloads` replayed through the SDK's real download code, `ModelInstaller` with `CDNFileSource` over `HTTPClient`
 /// and the four `models` hosts (as ModelDownloadTests runs one host), each attempt answered by the stand-in server as
 /// the vector says. Per case: the hosts asked in order, the `Range` each asks from, the `If-Range` each sends (28.4 and

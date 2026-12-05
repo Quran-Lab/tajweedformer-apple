@@ -71,25 +71,28 @@ public final class TajweedModel: Sendable {
     /// folder has none.
     public var calibration: TajweedCalibration? { TajweedCalibration(folder) }
 
-    /// The expected units of each ayah, read-only data for an app's own judge; nil when this build ships none. The
-    /// table is not part of the model's download: `reference.fetch()` brings it, once. SDK 4.0: the table is encrypted
-    /// and only the Core reads it, at the first `units` call after the model opened (it needs the lease then).
+    /// The reference data of each ayah, read-only data for an app's own judge: its units, and (SDK 4.1.0) its words with
+    /// their flags, madd entries and forms (`words`, `crossAyah`, `names`). Not part of the model's download:
+    /// `reference.fetch()` brings it, once. Nil when there is none for this model: SDK 4.1.0, there is
+    /// when the config names a reference pack for the model's tokens, a stored pack has them, or the build ships its own
+    /// table (encrypted, read by the Core at the first `units` call after the model opened, with the lease).
     public var reference: TajweedReference? {
         // a Model of a Client downloads the table through it; a folder a test opened has only what is in the folder
         var download: (@Sendable (ModelFolder, ModelManifest.File) async throws -> Void)?
         if client != nil { download = Self.fetchReference }
         let source = download
+        let packs = Self.packSource()
         let table: ModelReference? = state.withLock { (s: inout State) -> ModelReference? in
             if let r = s.reference { return r }
-            // the table is encrypted, and only the Core reads it
-            guard let file = s.folder.referenceFile else { return nil }
+            let file = s.folder.referenceFile, tokens = s.folder.manifest.tokensSHA256
+            guard file != nil || packs.named(for: tokens) != nil || packs.store.stored(tokens: tokens) != nil else { return nil }
             // SDK 4.0.2: the model opens again for the table with its engine's context, else the default one
             let folder = s.folder
             let context: @Sendable () -> String = { [weak self] in
                 let engine: String? = self?.state.withLock { $0.recognizer == nil ? nil : $0.recognizerContext } ?? nil
                 return engine ?? Self.defaultContext(folder)
             }
-            let r = ModelReference(folder: s.folder, file: file, download: source, context: context)
+            let r = ModelReference(folder: s.folder, file: file, download: source, context: context, packs: packs)
             s.reference = r
             return r
         }
@@ -97,10 +100,33 @@ public final class TajweedModel: Sendable {
         return TajweedReference(table: table)
     }
 
+    /// SDK 4.1.0: the reference pack's sources: the pack the Client's config in force names, the packs
+    /// stored beside the models, and its bytes through the Client's `models` hosts.
+    static func packSource() -> PackSource {
+        let storage = QuranLab.cloud?.storage ?? QuranLab.configuration.storageDirectory
+        var get: (@Sendable (ReferencePack) async throws -> Data)?
+        if QuranLab.cloud != nil {
+            get = { (p: ReferencePack) async throws -> Data in
+                guard let cloud = QuranLab.cloud else { throw CloudError.offline("the Client was closed") }
+                return try await cloud.referencePackBytes(p)
+            }
+        }
+        return PackSource(named: { () -> (configured: Bool, pack: ReferencePack?) in
+                              guard let c = QuranLab.cloud?.currentConfig else { return (false, nil) }
+                              return (true, c.referencePack)
+                          },
+                          store: ReferencePacks(storage: storage), get: get,
+                          deviceTokens: { () -> Set<String>? in
+                              guard let cloud = QuranLab.cloud else { return [] }
+                              return cloud.store.tokensOnDevice()
+                          })
+    }
+
     /// Downloads one file of a model on the device through the Client's server client.
     private static func fetchReference(_ folder: ModelFolder, _ file: ModelManifest.File) async throws {
         guard let cloud = QuranLab.cloud else { throw RecognizerError.offline("the Client was closed") }
-        try await cloud.updater.install(file, of: folder)
+        // SDK 4.1.0: a take on the model waits 10 s at most for this call (`session_open` past it)
+        try await cloud.updater.install(file, of: folder, takeWait: ModelUpdater.appTakeWait)
     }
 
     /// Short recitations to run without a microphone (`listen(from:)`): the folder's self-test clips, else the
@@ -228,17 +254,19 @@ public final class TajweedModel: Sendable {
 
     /// Releases the engine. An open Session is cancelled.
     public func close() async {
-        let r = state.withLock { (s: inout State) -> TajweedRecognizer? in
+        let (r, reference) = state.withLock { (s: inout State) -> (TajweedRecognizer?, ModelReference?) in
             defer { s.recognizer = nil; s.closed = true; s.warm = nil }
-            return s.recognizer
+            return (s.recognizer, s.reference)
         }
         await r?.cancelTake()
+        // SDK 4.1.0: the reference pack's reader is kept with the model until it closes
+        reference?.close()
         QuranLab.cloud?.analytics.closeSession()
         client?.forget(self)
         ModelsInUse.remove(self)
     }
 
-    /// 4.0.1 (Gate C, 2026-11-20): the Model `client.model()` made and does not hand out (its warm-up threw) is
+    /// SDK 4.0.1: the Model `client.model()` made and does not hand out (its warm-up threw) is
     /// closed, never dropped open. Its engine goes, and with `closingCore` the Core's open model of its folder is
     /// closed too when nothing runs on it (no Model the Client holds uses that folder). It was never the app's, so no
     /// session analytics are ended for it.
@@ -544,7 +572,9 @@ public struct TajweedReference: Sendable {
     /// Whether the table is on this device.
     public var isDownloaded: Bool { table.isDownloaded }
 
-    /// Downloads and verifies the table, once. Later calls return at once.
+    /// Downloads and verifies the reference data, once. Later calls return at once. SDK 4.1.0: the public reference
+    /// pack the config names (about 1 MB), kept on the device for every model and build and kept when models are
+    /// removed; with no pack named, the build's own table as before.
     public func fetch() async throws(TajweedError) { try await table.fetch() }
 
     /// The unit ids of an ayah and the index of the first unit of each word. Throws `reference_missing` before
@@ -552,6 +582,24 @@ public struct TajweedReference: Sendable {
     public func units(surah: Int, ayah: Int) throws(TajweedError) -> (units: [Int], wordStarts: [Int]) {
         try table.units(surah: surah, ayah: ayah)
     }
+
+    /// SDK 4.1.0: the ayah's phonetic words, in order: each with its units, what the reference expects at each unit, its
+    /// madd entries and every legal form of it. Read from the reference pack with no lease and no network; the first call
+    /// reads a few megabytes, so call it off the main thread. `reference_missing` before `fetch()` (its cause says why),
+    /// `invalid_argument` for a surah or ayah that does not exist. Data for the app's own judge: the SDK never compares
+    /// it with what was heard.
+    public func words(surah: Int, ayah: Int) throws(TajweedError) -> [TajweedReferenceWord] {
+        try table.words(surah: surah, ayah: ayah)
+    }
+
+    /// SDK 4.1.0: the forms read in wasl across the ayah's two boundaries (the first word's from the previous ayah, the
+    /// last word's into the next), as in `words`.
+    public func crossAyah(surah: Int, ayah: Int) throws(TajweedError) -> TajweedReferenceCrossAyah {
+        try table.crossAyah(surah: surah, ayah: ayah)
+    }
+
+    /// SDK 4.1.0: the names of the khilaf readings (wajh) the forms of `words` name, in id order.
+    public func names() throws(TajweedError) -> [String] { try table.names() }
 }
 
 /// Where a Model's reference table comes from.
@@ -559,6 +607,9 @@ protocol ReferenceTable: Sendable {
     var isDownloaded: Bool { get }
     func fetch() async throws(TajweedError)
     func units(surah: Int, ayah: Int) throws(TajweedError) -> (units: [Int], wordStarts: [Int])
+    func words(surah: Int, ayah: Int) throws(TajweedError) -> [TajweedReferenceWord]
+    func crossAyah(surah: Int, ayah: Int) throws(TajweedError) -> TajweedReferenceCrossAyah
+    func names() throws(TajweedError) -> [String]
 }
 
 /// A short recitation that ships with the model, for running without a microphone.

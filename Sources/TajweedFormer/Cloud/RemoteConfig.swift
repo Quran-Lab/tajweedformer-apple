@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// The per-app configuration from qlab-api (`GET /v1/config`): which model revision to use (the
+/// The per-app configuration from the API (`GET /v1/config`): which model revision to use (the
 /// portal's pin, or the channel's release with a staged rollout), the deny-list and flags. Signed
 /// with Ed25519 over the exact body bytes; the SDK refuses one that does not verify or has expired.
 struct RemoteConfig: Codable, Sendable, Equatable {
@@ -49,7 +49,7 @@ struct RemoteConfig: Codable, Sendable, Equatable {
             let f = (try? c.decodeIfPresent(String.self, forKey: .folder)) ?? nil
             folder = f.flatMap { $0.isEmpty ? nil : $0 } ?? "sdk/\(model_id)"
             // SDK 4.0: the build's key id (this custom decoder never read it, so the recommended build's manifest was
-            // not held to its key id; the first compile, 11-18)
+            // not held to its key id)
             key_id = (try? c.decodeIfPresent(String.self, forKey: .key_id)) ?? nil
         }
     }
@@ -166,6 +166,12 @@ struct RemoteConfig: Codable, Sendable, Equatable {
     /// app, or the platform's attested trust); absent elsewhere. As it came: anything but that string is absent, never a
     /// failed config.
     var attest: JSONValue? = nil
+    /// SDK 4.1.0: the reference data's public pack, as it came: read field by field (`referencePack`), so
+    /// nothing in it can fail the config. Absent, or any field missing or malformed: the config names no pack.
+    var reference: JSONValue? = nil
+
+    /// 43.3: the pack this config names, when every field is present and well formed.
+    var referencePack: ReferencePack? { ReferencePack(reference) }
 
     /// 40.2 item 1: the install attests before it leases (else it leases at once and attests in the background).
     var attestRequired: Bool { attest?.string == "required" }

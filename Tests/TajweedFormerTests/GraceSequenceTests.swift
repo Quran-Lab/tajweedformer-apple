@@ -4,11 +4,11 @@ import QuranLabCore
 import XCTest
 @testable import TajweedFormer
 
-/// Contract 18.4.7.1 and 18.4.7.2 (1c971ab): `vectors/grace.json`'s 3 `override_leases` and 15 `sequences` through this
-/// SDK's Core host, platform table (storage, clocks), key and saved state and the real Core, as the C SDK's
+/// Contract 18.4.7.1 and 18.4.7.2: `vectors/grace.json`'s 3 `override_leases` and 15 `sequences` through this SDK's
+/// Core host, platform table (storage, clocks), key and saved state and the real Core, as the C SDK's
 /// tf40_grace_vectors does. The sequences name each lease by its iat and exp only; `grace_seq.json` holds their bytes,
-/// made by tajweedformer-native's test/make_grace40.py from the contract's test keys (lease.json's install, the test
-/// release 4.0.0-c1's K_core, the test signer). Each check is a model open at that clock: the state (valid, grace,
+/// made by the C SDK's grace generator from the contract's test keys (lease.json's install, the test release
+/// 4.0.0-c1's K_core, the test signer). Each check is a model open at that clock: the state (valid, grace,
 /// needs_connection, stopped), the Core's now and `qlc_lease_grace`'s until. Needs the test release.
 final class GraceSequenceTests: XCTestCase {
     final class SetClocks: CoreClocks, @unchecked Sendable {
@@ -113,10 +113,10 @@ final class GraceSequenceTests: XCTestCase {
         XCTAssertGreaterThan(checks, 0)
     }
 
-    /// The sequences this Core is held to. A Core of spec fix 17 (quranlab-core clock-anchor; it has `qlc_lease_time`)
-    /// reads no wall clock: after a reboot the new boot's own time counts, never the time the device was off. Its own
-    /// grace.json (docs/spec-fixes/vectors at e9f498a, copied as grace_17.json) changes the two reboot sequences and no
-    /// other; those two are replayed from it, each lease's bytes taken from grace_seq.json by its iat and exp.
+    /// The sequences this Core is held to. A Core of spec fix 17 (it has `qlc_lease_time`) reads no wall clock: after
+    /// a reboot the new boot's own time counts, never the time the device was off. Its own grace.json (the contract's
+    /// spec fix 17 vectors, copied as grace_17.json) changes the two reboot sequences and no other; those two are
+    /// replayed from it, each lease's bytes taken from grace_seq.json by its iat and exp.
     static func sequences(_ seq: [String: Any]) throws -> (sequences: [[String: Any]], names: [String?]) {
         var sequences = try XCTUnwrap(seq["sequences"] as? [[String: Any]])
         let contract = try XCTUnwrap(try V40.json("grace.json")["sequences"] as? [[String: Any]])

@@ -2,10 +2,10 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.2, STEERING_40 34.6: the per-host download counts. Each model file request's host,
-/// bytes, time to status, rate and outcome go into the telemetry day, per `models` host of the allow-list, at most 8 a
-/// day; `hosts` is sent behind `AnalyticsStore.sendsHostCounts` (on: qlab-api takes it since 2026-11-21). On the SDK's
-/// real streaming code over the stand-in server; the bodies are held to the contract's `telemetry` vectors.
+/// SDK 4.0.2, STEERING_40 34.6: the per-host download counts. Each model file request's host, bytes, time to status,
+/// rate and outcome go into the telemetry day, per `models` host of the allow-list, at most 8 a day; `hosts` is sent
+/// behind `AnalyticsStore.sendsHostCounts` (on: the server takes it). On the SDK's real streaming code over the
+/// stand-in server; the bodies are held to the contract's `telemetry` vectors.
 final class HostCountsTests: XCTestCase {
     static let a = "cdn.quranlab.ai", b = "cdn-b.tajweedformer.com"
 
@@ -125,8 +125,8 @@ final class HostCountsTests: XCTestCase {
         XCTAssertNil(Self.refusal(sent), "the body the SDK builds is one the server takes")
     }
 
-    /// Contract 0d9f5d7: the build's manifest counts as one of `files` on the host it came from, with its request and
-    /// its bytes; the host that failed it counts its request, unreachable.
+    /// The build's manifest counts as one of `files` on the host it came from, with its request and its bytes; the
+    /// host that failed it counts its request, unreachable.
     func testTheManifestCountsAsAFileOnItsHost() async throws {
         let store = AnalyticsStore(storage: CloudFixtures.storage(), enabled: true,
                                    context: .init(platform: "ios", sdkVersion: "4.0.2", appVersion: "2.1", deviceClass: "A17", soc: "a17",
@@ -150,8 +150,8 @@ final class HostCountsTests: XCTestCase {
         XCTAssertEqual(hb.kbps.reduce(0, +), 0, "a small read has no rate")
     }
 
-    /// Contract ec46782: with telemetry off in the signed config nothing is counted; a request its caller cancelled is
-    /// counted as a request, without a status, and never as unreachable.
+    /// With telemetry off in the signed config nothing is counted; a request its caller cancelled is counted as a
+    /// request, without a status, and never as unreachable.
     func testNothingIsCountedWithTelemetryOffAndACancelIsNotUnreachable() async throws {
         let body = Data(repeating: 1, count: 1000)
         StubProtocol.reset(CloudFixtures.server(config: CloudFixtures.config(flags: ["analytics": false]), extra: { s in
@@ -299,7 +299,7 @@ final class HostCountsTests: XCTestCase {
     static let splitFields: Set<String> = ["probes", "would_probe", "gain", "wasted", "arms"]
     /// SDK 4.0.5 (STEERING_40 34.9.1): the three fields of the 4.0.4 erratum, optional to the server, all three in every
     /// entry from 4.0.4. 34.9.7's `moves` and `outcome` are two more optional fields, each left out when empty, so not
-    /// among them (28de700 had them here, and the vector test asked every entry for them).
+    /// among them (an earlier version had them here, and the vector test asked every entry for them).
     static let fields349: Set<String> = ["fail", "proto", "day_first"]
 
     /// A JSON number that is a boolean (`true` decodes as an NSNumber).
@@ -314,7 +314,7 @@ final class HostCountsTests: XCTestCase {
         for h in hosts {
             let keys = Set(h.keys)
             guard fields.isSubset(of: keys), keys.isSubset(of: fields.union(splitFields).union(fields349).union(["moves", "outcome"])) else { return "other fields" }
-            // qlab-api HOSTS_SPEC: `fail` and `proto` closed objects of whole counts to 10,000,000 (a key left out is 0),
+            // the server's rules: `fail` and `proto` closed objects of whole counts to 10,000,000 (a key left out is 0),
             // `day_first` the number 0 or 1
             for (k, allowed) in [("fail", FailClass.keys), ("proto", FailClass.protos)] where h[k] != nil {
                 guard let m = h[k] as? [String: Any], Set(m.keys).isSubset(of: Set(allowed)),
@@ -323,8 +323,8 @@ final class HostCountsTests: XCTestCase {
             if let d = h["day_first"] {
                 guard !isBool(d), let n = d as? Int, n == 0 || n == 1 else { return "day_first" }
             }
-            // 34.9.7 (qlab-api dl-moves-404): moves items exactly {to, why, n}, `to` another host of the allow-list, `why` a
-            // class, slow or hedge, n from 1, each (to, why) once; outcome closed, `failed` of the 15 classes
+            // 34.9.7: moves items exactly {to, why, n}, `to` another host of the allow-list, `why` a class, slow or
+            // hedge, n from 1, each (to, why) once; outcome closed, `failed` of the 15 classes
             if let mv = h["moves"] {
                 guard let mv = mv as? [[String: Any]] else { return "moves" }
                 var pairs: Set<String> = []
@@ -346,8 +346,7 @@ final class HostCountsTests: XCTestCase {
                     }
                 }
             }
-            // qlab-api HOSTS_SPEC (sdk-4.0.5-smart-download): each of 35.9 a whole count to 10,000,000, `gain` 6 of them,
-            // `arms` two pairs
+            // the server's rules: each of 35.9 a whole count to 10,000,000, `gain` 6 of them, `arms` two pairs
             if !keys.isDisjoint(with: splitFields) {
                 for k in ["probes", "would_probe", "wasted"] where h[k] != nil {
                     guard let n = h[k] as? Int, (0...10_000_000).contains(n) else { return "a count of 35.9" }

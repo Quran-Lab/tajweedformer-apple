@@ -3,8 +3,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// The contract's SDK 4.0 vectors (quranlab-contract sdk_4.0.0/vectors at 7ee6ff4, test keys only), copied into
-/// Fixtures/vectors40.
+/// The contract's SDK 4.0 vectors (sdk_4.0.0/vectors, test keys only), copied into Fixtures/vectors40.
 enum V40 {
     static func json(_ name: String) throws -> [String: Any] {
         let dir = try XCTUnwrap(Bundle.module.url(forResource: "vectors40", withExtension: nil, subdirectory: "Fixtures"))
@@ -232,7 +231,7 @@ final class ProtectedVectorTests: XCTestCase {
         XCTAssertEqual(LeaseRefusal.classify(status: 503, body: body(["error": "not_configured"])), .later)
     }
 
-    /// 18.4.7.3 (SDK 4.0.2, dd76474): every failure waits a time drawn afresh, uniformly, from 600 to 1800 s; a
+    /// 18.4.7.3 (SDK 4.0.2): every failure waits a time drawn afresh, uniformly, from 600 to 1800 s; a
     /// Retry-After of 30 at every failure changes none of it (4.0.1 waited the 30).
     func testTheLeaseRetryWait() {
         var asked: [ClosedRange<Int64>] = []
@@ -291,7 +290,7 @@ final class ProtectedVectorTests: XCTestCase {
         XCTAssertThrowsError(try Vocabularies.vocabulary(sha256: String(repeating: "a", count: 64)))
     }
 
-    // MARK: the 4.0 config (18.4.5; qlab-api sdk4-server)
+    // MARK: the 4.0 config (18.4.5)
 
     /// SDK 4.0's signed config names each build's key id and no base: the key id is read, the manifest is held to it,
     /// and the model folder is Quran Lab's CDN.

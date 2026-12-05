@@ -895,7 +895,7 @@ final class SharingTakesTests: XCTestCase {
         advance(500)
         let t = start()
         try push(t, noise(1))
-        try await waitUntil("the first segment in R2 while the second take runs") { server.segments(second).count == 1 }
+        try await waitUntil("the first segment in storage while the second take runs") { server.segments(second).count == 1 }
         XCTAssertEqual(ShareFiles.takes(folder(cloud, second)), takes((0, 0), (12_000, 500)))
         // off inside the take: the recording ends there, nothing more is sent, the rest of the take is not recorded
         await Contributions.setSharing(false)
@@ -990,8 +990,8 @@ final class SharingTakesTests: XCTestCase {
         let one = try await settle(cloud, apart)
         XCTAssertEqual(one.takes, 1)
 
-        // SDK 4.0 (section 23): 15000, Quran Lab's window, joins a take 12 s later, and the take list the server takes
-        // (gaps up to 60000) carries the 12000
+        // SDK 4.0 (section 23): a join window of 15000 in the config joins a take 12 s later, and the take list the
+        // server takes (gaps up to 60000) carries the 12000
         server.joinWindow.withLock { $0 = 15_000 }
         _ = await cloud.refreshConfig()
         XCTAssertEqual(cloud.currentConfig?.flags.share_join_ms, 15_000)
@@ -1087,7 +1087,7 @@ final class SharingTakesTests: XCTestCase {
         let cloud = await configure(server)
         try take(noise(12))
         let id = try openID()
-        try await waitUntil("the first segment in R2 and the next batch of URLs") {
+        try await waitUntil("the first segment in storage and the next batch of URLs") {
             server.segments(id).count == 1 && !SharingTests.urlCalls(id).isEmpty
         }
         let waiting = await cloud.outbox.item(id)

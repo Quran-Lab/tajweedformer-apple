@@ -1,4 +1,5 @@
 import Foundation
+import QuranLabCore
 
 /// Resolves a model in the configured order and keeps the SDK's own copies.
 ///
@@ -39,7 +40,7 @@ struct ModelStore: Sendable {
     func resolve(_ id: ModelID, sources: [ModelSource], context: String?) async throws(RecognizerError) -> ModelFolder {
         var firstFailure: RecognizerError?
         let order = sources
-        if order.contains(.cache) { _ = try? activatePending(id) }
+        if order.contains(.cache) { await activatePendingAfterTrial(id) }
         for source in order {
             do throws(RecognizerError) {
                 if let model = try await load(id, from: source, context: context) { return model }
@@ -258,10 +259,13 @@ struct ModelStore: Sendable {
                 try Data(old.utf8).write(to: b.appendingPathComponent("previous"), options: StorageProtection.atomic)
             }
             try Data(revision.utf8).write(to: b.appendingPathComponent("current"), options: StorageProtection.atomic)
-            if pointer(b, "pending") == revision { try? FileManager.default.removeItem(at: b.appendingPathComponent("pending")) }
         } catch {
             throw .storageFailed("cannot activate the model: \(error.localizedDescription)")
         }
+        // SDK 4.1.0: the record (a temporary file renamed over it) is confirmed, read back naming the
+        // new build, before anything of the old build goes; one that does not read back prunes nothing
+        guard pointer(b, "current") == revision else { throw .storageFailed("the current-build record does not read back as \(revision)") }
+        if pointer(b, "pending") == revision { try? FileManager.default.removeItem(at: b.appendingPathComponent("pending")) }
         prune(id)
     }
 
@@ -349,6 +353,38 @@ struct ModelStore: Sendable {
 
     func currentRevision(_ id: ModelID) -> String? { pointer(base(id), "current") }
 
+    /// SDK 4.1.0: the tokens of every build on the device (each model id's revisions and
+    /// downloads), whose reference packs a fetch keeps.
+    /// Nil when a build's manifest is there and cannot be read now (a fetch then keeps every pack of other tokens), so
+    /// an unreadable manifest is never skipped and its build's pack never deleted.
+    func tokensOnDevice() -> Set<String>? {
+        let fm = FileManager.default
+        var out = Set<String>()
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: root.path, isDirectory: &isDir) else { return out }
+        guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return nil }
+        for name in names {
+            let model = root.appendingPathComponent(name, isDirectory: true)
+            guard fm.fileExists(atPath: model.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            guard let revs = try? fm.contentsOfDirectory(atPath: model.path) else { return nil }
+            for rev in revs {
+                // a revision is a folder; the pointers beside them (current, previous, pending) and other files are not
+                guard fm.fileExists(atPath: model.appendingPathComponent(rev).path, isDirectory: &isDir), isDir.boolValue else { continue }
+                let file = model.appendingPathComponent(rev, isDirectory: true).appendingPathComponent(ModelManifest.fileName)
+                // unknown only while a manifest cannot be read now; one that reads and does not parse (another format, a
+                // damaged file) names no tokens, so a leftover folder never stops step 6
+                switch StorageSeam.read(file) {
+                case .missing: continue
+                case .unreadable(.refused): return nil
+                case .unreadable(.damaged): continue
+                case .value(let data):
+                    if let m = try? ModelManifest.parse(data) { out.insert(m.tokensSHA256) }
+                }
+            }
+        }
+        return out
+    }
+
     /// The current revision of a model the store holds, whatever its id. An install holds one model; should the
     /// store hold several, the first by its id is taken. (No file time is read to choose: the SDK's privacy
     /// manifest declares none for it.)
@@ -387,6 +423,200 @@ struct ModelStore: Sendable {
         return r
     }
 
+    /// SDK 4.1.0: the pending revision becomes current only once its trial passed here, as the first
+    /// step of the app's model open (44.3): its open, one warm chunk and the close under its lease, then the switch. At
+    /// the app's open a trial makes no request: it runs only with the build's lease held, or kept and valid at the Core's
+    /// clock; otherwise the build in use opens and the new build's lease is asked in the background between takes
+    /// (`ModelUpdater.leaseLater`). The free checks come first (44.6 item 1: the files complete, no model open in the Core,
+    /// no take), and a build held after a not-now past its lease waits out its hold. The outcome is the classifier's
+    /// (`ModelUpdater.trialPending`): failed only for the Core's refusal of the device forms the trial installed in this
+    /// process or a second death with the sentinel set (reported once, recorded, its files gone); anything else not now,
+    /// the build in use serving. A pending folder whose files fail their verified hash or signature goes with no record
+    /// (the next update downloads and installs it again); one that cannot be read now stays pending. Without a Client of
+    /// this store (no Core to open it) it stays pending: it never becomes current untried.
+    func activatePendingAfterTrial(_ id: ModelID) async {
+        guard let cloud = QuranLab.cloud, cloud.store.root.standardizedFileURL.path == root.standardizedFileURL.path else { return }
+        // 44.4, Failed item 1: the sentinels a death left, before any other work of the update
+        cloud.updater.sentinelsAtStart()
+        guard let r = pendingRevision(id) else { return }
+        let source = sourceRevision(id, revision: r) ?? r
+        if trialHeld(id, build: source) { return }
+        // a trial another process of the app runs now is left to it
+        if let mark = trialMark(id), mark.build == source, mark.running, mark.underWayElsewhere(now: Date()) { return }
+        let folder: ModelFolder
+        do throws(RecognizerError) {
+            folder = try ModelFolder.open(directory: base(id).appendingPathComponent(r), verifier: verifier, expecting: id)
+        } catch {
+            switch error {
+            case .checksumMismatch, .signatureInvalid: dropPending(id, build: source)
+            default: break
+            }
+            return
+        }
+        let home = currentRevision(id).flatMap { try? ModelFolder.open(directory: base(id).appendingPathComponent($0), verifier: verifier, expecting: id) }
+        let context = TajweedModel.defaultContext(folder)
+        // 44.6 item 1: the free checks before any lease: the context's files on disk, no model open in the Core (the build
+        // in use's is never closed for a trial, 44.3) and so no take
+        guard folder.isUsable(context: context), cloud.protected.openManifest == nil else { return }
+        // 44.3: no request at the app's open. Nor a trial without the build in use's kept lease to come
+        // back to (an install updated from 4.0.x keeps none yet): both are asked in the background between takes. Contract
+        // 44.5 item 1 (1.23.3): a build in use that cannot be leased needs none (nothing to come back to)
+        let protected = cloud.protected
+        guard protected.keptLeaseValid(folder.manifest),
+              home.map({ protected.keptLeaseUsable($0.manifest) || protected.cannotBeLeased($0.manifest) }) ?? true else {
+            cloud.updater.leaseLater(folder.manifest, id: id, build: source, home: home?.manifest)
+            return
+        }
+        let store = self
+        _ = await cloud.updater.trialPending(folder, id: id, build: source, context: context, home: home?.manifest,
+                                             commit: { () -> Bool in (try? store.activate(id, revision: r)) != nil })
+    }
+
+    /// SDK 4.1.0: how long a build waits after a not-now that came after its lease (none after one
+    /// that met a take, 44.7): no trial of it, and no lease asked for it, meanwhile.
+    static let trialHoldSeconds: TimeInterval = TimeInterval(UpdateOutcomes.holdSeconds)
+
+    /// SDK 4.1.0: each model id's trial as this device stands with it (`models/trial-state.json`).
+    private var trialMarkFile: JSONFile<[String: TrialMark]> { JSONFile(url: root.appendingPathComponent("trial-state.json")) }
+
+    func trialMark(_ id: ModelID) -> TrialMark? { trialMarkFile.read().takingUnreadableAsMissing?[id.name] }
+
+    func setTrialMark(_ id: ModelID, _ mark: TrialMark?) {
+        let lock = TrialMarkLocks.lock(root)
+        lock.lock()
+        defer { lock.unlock() }
+        var m = trialMarkFile.read().takingUnreadableAsMissing ?? [:]
+        m[id.name] = mark
+        if m.isEmpty { trialMarkFile.delete() } else { trialMarkFile.write(m) }
+    }
+
+    /// Whether `build`'s trial waits out a hold now. A hold read back that ends more than `trialHoldSeconds` ahead (a clock
+    /// that moved back) ends at once (44.6 item 2, as 28.11 item 3 reads a hold; the cap is not
+    /// `now < min(until, now + 21600)`, which is only `now < until`).
+    func trialHeld(_ id: ModelID, build: String) -> Bool {
+        guard let m = trialMark(id), m.build == build, let until = m.holdUntil else { return false }
+        let now = Date().timeIntervalSince1970
+        return now < until && until - now <= Self.trialHoldSeconds
+    }
+
+    /// 44.4, Failed item 1: the sentinel of `build`'s trial: set with `stage` (`open` just before the native open, `warm`
+    /// before the warm chunk) and persisted, cleared (nil) after the close. A build's death count and hold stay with it;
+    /// a mark of another build is replaced (the config named another build).
+    func setSentinel(_ id: ModelID, build: String, stage: UpdateOutcomes.Stage?) {
+        let lock = TrialMarkLocks.lock(root)
+        lock.lock()
+        defer { lock.unlock() }
+        var m = trialMark(id).flatMap { $0.build == build ? $0 : nil } ?? TrialMark(build: build)
+        let now = Date().timeIntervalSince1970
+        // its start, kept across its stages: a trial is never under way longer than `TrialMark.maxSeconds`
+        if stage != nil, !m.running || m.started == nil { m.started = now }
+        m.running = stage != nil
+        m.stage = stage?.rawValue
+        // whose trial it is, and when it was last seen alive (each stage, and its beat between them)
+        m.pid = stage == nil ? nil : ProcessInfo.processInfo.processIdentifier
+        m.beat = stage == nil ? nil : now
+        if stage == nil { m.started = nil }
+        if stage != nil { LiveTrials.began(root, id) }
+        setTrialMark(id, m)
+        if stage == nil { LiveTrials.ended(root, id) }
+        // the beat goes on while the trial runs, not only at each stage, so a trial whose open takes longer than the
+        // minute another process allows a beat is never taken for a dead one
+        if stage != nil { TrialBeats.start(self, id, build: build) }
+    }
+
+    /// The running trial's beat, set again now (`TrialBeats`), under the lock its sentinel is set with, and only while the
+    /// record is still this process's trial of `build`, running and within `TrialMark.maxSeconds`; false otherwise (the
+    /// beats stop).
+    @discardableResult
+    func beat(_ id: ModelID, build: String) -> Bool {
+        let lock = TrialMarkLocks.lock(root)
+        lock.lock()
+        defer { lock.unlock() }
+        let now = Date().timeIntervalSince1970
+        guard LiveTrials.running(root, id.name), var m = trialMark(id), m.running, m.build == build,
+              m.pid == ProcessInfo.processInfo.processIdentifier, now - (m.started ?? now) < TrialMark.maxSeconds else { return false }
+        m.beat = now
+        setTrialMark(id, m)
+        return true
+    }
+
+    /// A trial that ended not now: its sentinel cleared, and with `holdSeconds` the build waits that long.
+    func endTrial(_ id: ModelID, build: String, holdSeconds: Int) {
+        let lock = TrialMarkLocks.lock(root)
+        lock.lock()
+        defer { lock.unlock() }
+        var m = trialMark(id).flatMap { $0.build == build ? $0 : nil } ?? TrialMark(build: build)
+        m.running = false
+        m.stage = nil
+        if holdSeconds > 0 { m.holdUntil = Date().timeIntervalSince1970 + TimeInterval(holdSeconds) }
+        setTrialMark(id, m)
+        LiveTrials.ended(root, id)
+    }
+
+    /// 44.4, Failed item 1: at a start, each sentinel found set (a trial of this process under way aside) adds one to its
+    /// build's deaths and is cleared; the marks that died, with their count and stage.
+    func deathsAtStart() -> [(ModelID, TrialMark)] {
+        let lock = TrialMarkLocks.lock(root)
+        lock.lock()
+        defer { lock.unlock() }
+        var all = trialMarkFile.read().takingUnreadableAsMissing ?? [:]
+        var out: [(ModelID, TrialMark)] = []
+        for (name, var m) in all where m.running && !LiveTrials.running(root, name) && !m.underWayElsewhere(now: Date()) {
+            m.deaths += 1
+            m.running = false
+            out.append((ModelID(name, repository: "", folder: ""), m))
+            m.stage = nil
+            all[name] = m
+        }
+        if !out.isEmpty { trialMarkFile.write(all) }
+        return out
+    }
+
+    /// The pending revision of `build`, its pointer and its folder, gone (a failed build; forms refused when not fresh; a
+    /// folder that fails its verified hash). True for the call that dropped it (one at a time with `putInPlace`).
+    @discardableResult
+    func dropPending(_ id: ModelID, build: String) -> Bool {
+        Self.ownership.lock()
+        defer { Self.ownership.unlock() }
+        let b = base(id)
+        guard let r = pointer(b, "pending"), (sourceRevision(id, revision: r) ?? r) == build else { return false }
+        try? FileManager.default.removeItem(at: b.appendingPathComponent("pending"))
+        if r != pointer(b, "current"), r != pointer(b, "previous") { try? FileManager.default.removeItem(at: b.appendingPathComponent(r)) }
+        return true
+    }
+
+    /// SDK 4.1.0: the failed-build record of each model id (`models/trial-failed.json`; a
+    /// file, so never taken for a model id's folder): the build, the stage and code its trial ended with, the day, and
+    /// when its report was sent. Kept until the config names another build; it never blocks a first install.
+    private var trialFile: JSONFile<[String: FailedBuild]> { JSONFile(url: root.appendingPathComponent("trial-failed.json")) }
+
+    func failedBuild(_ id: ModelID) -> FailedBuild? { trialFile.read().takingUnreadableAsMissing?[id.name] }
+
+    /// The build (CDN revision) that failed its trial on this device, if any.
+    func trialFailed(_ id: ModelID) -> String? { failedBuild(id)?.build }
+
+    func setTrialFailed(_ id: ModelID, _ record: FailedBuild?) {
+        var m = trialFile.read().takingUnreadableAsMissing ?? [:]
+        m[id.name] = record
+        if m.isEmpty { trialFile.delete() } else { trialFile.write(m) }
+    }
+
+    /// Tests: a record of `build` (none: the record goes).
+    func setTrialFailed(_ id: ModelID, build: String?) {
+        setTrialFailed(id, build.map { FailedBuild(build: $0, stage: "open", code: "trial:open:other", day: Day.string(), reported: nil) })
+    }
+
+    /// 44.4, Failed items 2 and 3: `build` recorded as failed with its code; true when its report is to be sent now (none
+    /// was sent for it before).
+    func recordFailed(_ id: ModelID, build: String, code: String) -> Bool {
+        if let f = failedBuild(id), f.build == build, f.reported != nil { return false }
+        let parts = code.split(separator: ":")
+        let stage = parts.count > 1 ? String(parts[1]) : ""
+        let today = Day.string()
+        setTrialFailed(id, FailedBuild(build: build, stage: stage, code: code, day: today, reported: today))
+        return true
+    }
+
     /// Goes back to the previous revision (after the new one failed where it is used). The failed one is removed.
     func rollback(_ id: ModelID) throws(RecognizerError) {
         let b = base(id)
@@ -403,4 +633,91 @@ struct ModelStore: Sendable {
         if let failed, failed != prev { try? FileManager.default.removeItem(at: b.appendingPathComponent(failed)) }
         prune(id)
     }
+}
+
+/// SDK 4.1.0: a build's trial as this device stands with it (`ModelStore.trialMark`).
+struct TrialMark: Codable, Sendable, Equatable {
+    var build: String
+    /// The sentinel: set just before the trial's native open and cleared after its close; a process that died in between
+    /// leaves it set, with the stage it died at (`open`, `warm`).
+    var running = false
+    var stage: String? = nil
+    /// The build's deaths with the sentinel set (two make it failed); a passed trial or another build clears them.
+    var deaths = 0
+    /// After a not-now past the build's lease: no trial and no lease of it before this time (unix seconds).
+    var holdUntil: Double?
+    /// The process whose trial set the sentinel, and when it last set it (unix seconds).
+    var pid: Int32? = nil
+    var beat: Double? = nil
+    /// When the trial began (unix seconds): past `maxSeconds` it is no longer under way, beat or not.
+    var started: Double? = nil
+
+    /// The longest a trial runs (its open, one warm chunk, its close): past it, a trial that still beats is hung.
+    static let maxSeconds: Double = 120
+
+    init(build: String) { self.build = build }
+
+    /// The sentinel belongs to a trial another process of the app runs now (its pid alive, set in the
+    /// last minute: a trial's open and warm chunk take seconds), as the promotion's sentinel is judged
+    /// (`PromotionRun.underWayElsewhere`): no death, judged at a later start; being set is not enough.
+    func underWayElsewhere(now: Date) -> Bool {
+        guard running, let pid, pid != ProcessInfo.processInfo.processIdentifier, let beat,
+              now.timeIntervalSince1970 - beat < 60, now.timeIntervalSince1970 - (started ?? beat) < Self.maxSeconds else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+}
+
+/// SDK 4.1.0: the failed-build record of a model (`ModelStore.failedBuild`).
+struct FailedBuild: Codable, Sendable, Equatable {
+    var build: String
+    /// Where its trial ended, and its report's code (`trial:<stage>:<code>`).
+    var stage: String
+    var code: String
+    /// The UTC day it failed, and the day its report was sent (nil: none).
+    var day: String
+    var reported: String?
+}
+
+/// SDK 4.1.0: the trials this process runs now (their sentinel set by this process), by
+/// store and model: a Client made meanwhile counts no death for them.
+/// Each running trial's beat, set every `every` seconds (well within the minute `TrialMark` allows) until the trial ends,
+/// and never past `TrialMark.maxSeconds` from its start (a hung trial stops beating, and another process may judge it).
+enum TrialBeats {
+    private static let running = Locked<Set<String>>([])
+    static let every = Locked<TimeInterval>(20)
+
+    static func start(_ store: ModelStore, _ id: ModelID, build: String) {
+        let key = store.root.standardizedFileURL.path + "|" + id.name + "|" + build
+        guard running.withLock({ $0.insert(key).inserted }) else { return }
+        Task.detached(priority: .utility) {
+            defer { running.withLock { _ = $0.remove(key) } }
+            while true {
+                try? await Task.sleep(nanoseconds: UInt64(every.withLock { $0 } * 1_000_000_000))
+                if !store.beat(id, build: build) { return }
+            }
+        }
+    }
+}
+
+/// One lock per models folder for its trial marks (`trial-state.json`): a sentinel's set, a trial's end and a beat never
+/// write over each other.
+enum TrialMarkLocks {
+    private static let all = Locked<[String: NSRecursiveLock]>([:])
+    static func lock(_ root: URL) -> NSRecursiveLock {
+        all.withLock { (m: inout [String: NSRecursiveLock]) -> NSRecursiveLock in
+            let k = root.standardizedFileURL.path
+            if let l = m[k] { return l }
+            let l = NSRecursiveLock()
+            m[k] = l
+            return l
+        }
+    }
+}
+
+enum LiveTrials {
+    private static let running = Locked<Set<String>>([])
+    private static func key(_ root: URL, _ name: String) -> String { root.standardizedFileURL.path + "|" + name }
+    static func began(_ root: URL, _ id: ModelID) { running.withLock { _ = $0.insert(key(root, id.name)) } }
+    static func ended(_ root: URL, _ id: ModelID) { running.withLock { _ = $0.remove(key(root, id.name)) } }
+    static func running(_ root: URL, _ name: String) -> Bool { running.withLock { $0.contains(key(root, name)) } }
 }

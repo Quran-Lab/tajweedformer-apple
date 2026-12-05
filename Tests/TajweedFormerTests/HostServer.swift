@@ -143,8 +143,8 @@ final class HostServer: @unchecked Sendable {
             let record = Sent(range: r.headers["range"], ifRange: r.headers["if-range"])
             sent.withLock { $0.append(record) }
             // a thread of its own, never the shared global queue: with that queue's 64 threads parked by whatever else
-            // runs in the process, a paced answer never sent its head (SplitHookTests, the full runs of 2026-11-23 from
-            // 17:06 to 19:02: every request silent for 10 s)
+            // runs in the process, a paced answer never sent its head (SplitHookTests in full runs: every request silent
+            // for 10 s)
             let thread = Thread { Self.pace(c, status: status, headers: headers, body: body, pacers: pacers, record: record) }
             thread.name = "loopback-\(name)-paced"
             thread.start()
@@ -240,6 +240,7 @@ final class Pacer: @unchecked Sendable {
     private var last = Date()
     private let born = Date()
     private var stalls: [(from: Double, to: Double)]
+    private var released: Int64 = 0
 
     init(_ rate: Int, stalls: [(from: Double, to: Double)] = []) {
         self.rate = rate
@@ -247,6 +248,9 @@ final class Pacer: @unchecked Sendable {
     }
 
     func set(rate r: Int) { lock.withLock { rate = r } }
+
+    /// The bytes this pacer has let go so far.
+    func sent() -> Int64 { lock.withLock { released } }
 
     /// Waits until some of `want` bytes may go; how many (0 when the connection closed meanwhile).
     func take(_ want: Int, closed: Locked<Bool>) -> Int {
@@ -260,6 +264,7 @@ final class Pacer: @unchecked Sendable {
                 last = now
                 tokens = 0
             } else if rate <= 0 {
+                released += Int64(want)
                 lock.unlock()
                 return want
             } else {
@@ -268,6 +273,7 @@ final class Pacer: @unchecked Sendable {
                 if tokens >= 1 {
                     let n = Int(min(Double(want), tokens))
                     tokens -= Double(n)
+                    released += Int64(n)
                     lock.unlock()
                     return n
                 }
@@ -323,9 +329,9 @@ final class HostServerTests: XCTestCase {
         return try await body()
     }
 
-    /// SDK 4.0.5: a paced answer goes out with the shared global queue's threads all parked. In the full runs of
-    /// 2026-11-23 from 17:06 to 19:02 every paced answer of SplitHookTests waited for a thread of that queue and never
-    /// sent its head (each request silent for 10 s, each test 70 s); with the pool parked by hand the same happens
+    /// SDK 4.0.5: a paced answer goes out with the shared global queue's threads all parked. In full runs every paced
+    /// answer of SplitHookTests once waited for a thread of that queue and never sent its head (each request silent for
+    /// 10 s, each test 70 s); with the pool parked by hand the same happens
     /// (the requests reach the server, none is answered). A paced answer now has a thread of its own.
     func testAPacedAnswerGoesOutWhileTheSharedPoolIsParked() async throws {
         let body = Data(repeating: 7, count: 1 << 20)

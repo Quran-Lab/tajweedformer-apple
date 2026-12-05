@@ -16,6 +16,9 @@ final class PublicSurfaceTests: XCTestCase {
         "TajweedError", "Microphone",
         // SDK 4.0: the app's judgement passed to reportRecited
         "TajweedRecitedOutcome",
+        // SDK 4.1.0: the whole reference data's records and their enums
+        "TajweedReferenceWord", "TajweedReferenceUnitFlags", "TajweedReferenceMadd", "TajweedReferenceForm", "TajweedReferenceCrossAyah",
+        "TajweedMaddClass", "TajweedMaddKind", "TajweedFormStart", "TajweedFormEnd", "TajweedFormMode",
     ]
     static let sharingUI: Set<String> = [
         "SharingTheme", "SharingConsentView", "SharingThanksView", "SharingSettingsView",
@@ -229,13 +232,12 @@ final class PublicSurfaceTests: XCTestCase {
 
     // MARK: the error catalogue
 
-    /// The SHA-256 of the contract's errors.json this package embeds (sdk_3.0.0/errors.json at quranlab-contract
-    /// sdk-4.0.0-protected 564c144, the same bytes as 7f097b9: 26 codes, the reasons of `server_rejected` with the two
-    /// of a model request, the fix of `model_missing` without a folder to open, docs on sdk.quranlab.ai, the fix of
-    /// `sharing_unavailable` that names Quran Lab's switch for a platform or for everyone, never one app, and the fix
-    /// of `reference_missing` that names web 4.0.0's bug). SDK 4.0.5: the file at quranlab-contract 1804140 (ERRORS_40
-    /// 24.14), with the reason `lease_attestation_required` and its fix per platform (the iOS one names the Simulator
-    /// first since 1804140). Recorded when the copy was made; the copy is never edited.
+    /// The SHA-256 of the contract's errors.json this package embeds (sdk_3.0.0/errors.json: 26 codes, the reasons of
+    /// `server_rejected` with the two of a model request, the fix of `model_missing` without a folder to open, docs on
+    /// sdk.quranlab.ai, the fix of `sharing_unavailable` that names Quran Lab's switch for a platform or for everyone,
+    /// never one app, and the fix of `reference_missing` that names web 4.0.0's bug). SDK 4.0.5: the file of ERRORS_40
+    /// 24.14, with the reason `lease_attestation_required` and its fix per platform (the iOS one names the Simulator
+    /// first). Recorded when the copy was made; the copy is never edited.
     static let catalogueSHA256 = "8a13cc0a121ab6aa96cb6da808070702b90fbe7105ed11bb19d402396fdefa20"
 
     func embedded() throws -> Data { try Data(contentsOf: try XCTUnwrap(ErrorCatalogue.resource)) }
@@ -245,8 +247,8 @@ final class PublicSurfaceTests: XCTestCase {
         XCTAssertEqual(sha, Self.catalogueSHA256)
     }
 
-    /// The catalogue of 3c62bf3: the fix of `sharing_unavailable` names Quran Lab's switch (a platform not offered
-    /// yet, or sharing paused for everyone), never a decision about one app; its code and message are as before.
+    /// The catalogue's fix of `sharing_unavailable` names Quran Lab's switch (a platform not offered yet, or sharing
+    /// paused for everyone), never a decision about one app; its code and message are as before.
     func testTheFixOfSharingUnavailableNamesQuranLabsSwitch() {
         let e = TajweedError(.sharingUnavailable)
         XCTAssertEqual(e.code, "sharing_unavailable")
@@ -258,7 +260,7 @@ final class PublicSurfaceTests: XCTestCase {
     /// Byte for byte the contract's file, where the contract is on this machine (TAJWEED_CONTRACT names its folder);
     /// elsewhere the hash above stands for it.
     func testTheEmbeddedCatalogueIsTheContractsFile() throws {
-        let dir = ProcessInfo.processInfo.environment["TAJWEED_CONTRACT"] ?? ""
+        guard let dir = ProcessInfo.processInfo.environment["TAJWEED_CONTRACT"] else { throw XCTSkip("TAJWEED_CONTRACT names no folder") }
         let url = URL(fileURLWithPath: dir).appendingPathComponent("errors.json")
         guard let contract = try? Data(contentsOf: url) else { throw XCTSkip("no contract folder at \(dir)") }
         XCTAssertEqual(try embedded(), contract)

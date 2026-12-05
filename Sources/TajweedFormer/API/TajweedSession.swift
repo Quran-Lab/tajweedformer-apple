@@ -166,8 +166,10 @@ public final class TajweedSession: Sendable {
     public var backend: TajweedBackend { shared.backend }
 
     /// Where the learner recited in this take, and optionally whether the app's own judge found it correct, for the
-    /// app's statistics on sdk.quranlab.ai. The SDK counts the ayat of each take by itself; where it could not tell,
-    /// it uses this report for that take, and a take is never counted twice. `outcome` applies to
+    /// app's statistics on sdk.quranlab.ai. A take is counted once: with this report when the app makes
+    /// one during the take, within 30 seconds after it or before the next take starts; otherwise the SDK works out the
+    /// ayat of the take by itself. A report in time is used as it is, and the SDK does not search the take's ayat
+    /// then (SDK 4.1.0; until 4.0.5 the SDK's own search ran first and outranked it). `outcome` applies to
     /// every ayah of the range that `perAyah` does not name; neither given, the take is reported as recited and judged
     /// nothing (17.9). These numbers are the app's own judgement: the SDK does not judge a recitation.
     ///
@@ -185,9 +187,16 @@ public final class TajweedSession: Sendable {
         }
         range.outcome = outcome
         range.perAyah = perAyah
-        if let r = shared.report(range) {
-            QuranLab.countRecited(take: nil, measured: shared.measured, report: r, late: true)
-        }
+        if let r = shared.report(range) { Self.countAfterEnd(r, shared: shared) }
+    }
+
+    /// A report that came after its take ended with its Heads (and none was counted for it). SDK 4.1.0: a take whose
+    /// search has not run yet (30 s after its end, or until the next take starts) is decided by this report: its range
+    /// counts and the search never runs. After the search, only the report's outcomes count, paired with the measured
+    /// range (17.9), or its range when the search found nothing.
+    static func countAfterEnd(_ r: SessionShared.Recited, shared: SessionShared) {
+        if let d = shared.decision, d.report(r) { return }
+        QuranLab.countRecited(take: nil, measured: shared.measured, report: r, late: true)
     }
 
     /// A report the SDK takes: 1 <= surah <= 114 and 1 <= ayahFrom <= ayahTo <= the surah's ayah count. Anything
@@ -311,12 +320,16 @@ final class SessionShared: @unchecked Sendable {
     /// Whether the take ended with its Heads (nil while it is open), and whether its report was counted.
     private var endedCounting: Bool?
     private var counted = false
-    /// The range the SDK measured for this take (17.1), once it ended; nil when it measured none.
-    private var _measured: CoreRecited?
+    /// SDK 4.1.0: the decision of this take's count (`RecitedDecision`), once it ended with its Heads and the detector
+    /// ran on it; nil otherwise.
+    private var _decision: RecitedDecision?
 
-    var measured: CoreRecited? { lock.lock(); defer { lock.unlock() }; return _measured }
+    var decision: RecitedDecision? { lock.lock(); defer { lock.unlock() }; return _decision }
 
-    func setMeasured(_ r: CoreRecited?) { lock.lock(); _measured = r; lock.unlock() }
+    /// The range the SDK measured for this take (17.1), once its search ran; nil when it measured none or has not run.
+    var measured: CoreRecited? { decision?.range }
+
+    func setDecision(_ d: RecitedDecision?) { lock.lock(); _decision = d; lock.unlock() }
 
     /// For the live promotion's start rule: the app asked the take to finish (or the
     /// take is ending by itself), and the length of a `listen(from:)` source, seconds.
@@ -640,16 +653,22 @@ actor SessionCore {
     private func ended(_ take: HeadsBuffer, reason: TajweedEvent.EndReason?, hadAudio: Bool = true) async {
         phase = .ended(TajweedHeads(take, vocabulary: vocabulary, selection: selection, topK: topK, isFinal: true))
         if let reason { eventOut.yield(.ended(reason)) }
-        // 17.1: one source per take. The detector's range when it counted one (an app report then adds only its
-        // outcomes); else the app's report; else nothing.
+        // 17.1: one source per take. SDK 4.1.0: one ayah search per take (`RecitedDecision`): the app's report made
+        // during the take decides it now (its range counts, no search); without one the take waits 30 s, or until the
+        // next take starts, for a report, and the SDK's search runs only when none came. To 4.0.5 the search ran at the
+        // take's end and the detector's range, when it found one, outranked the app's report.
         let detected = await recognizer.recitedOutcome()
-        shared.setMeasured(detected.range)
+        shared.setDecision(detected.decision)
         let recited = shared.takeEnded(counts: true)
         if hadAudio {
-            QuranLab.countRecited(take: detected.take, measured: detected.range, report: recited, late: false)
-        } else if let take = detected.take {
-            // a take without audio records nothing (3.1.1): its journal entry goes
-            QuranLab.cloud?.analytics.recitedDropped(take)
+            if let decision = detected.decision {
+                if let recited { decision.report(recited) } else { decision.awaitReport() }
+            } else {
+                QuranLab.countRecited(take: nil, measured: nil, report: recited, late: false)
+            }
+        } else if let decision = detected.decision {
+            // a take without audio records nothing (3.1.1): its journal entry closes without a search and goes
+            decision.drop()
         }
         Contributions.takeEnded(Self.shareEnd(reason), speechMs: speechMs)
         finishStreams()

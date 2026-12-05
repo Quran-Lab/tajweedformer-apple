@@ -3,10 +3,10 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.5 (production, 2026-11-23): a macOS tool on the SDK made 2,338 install certificates from one address in 4.8
-/// days, about one per run, with 2 install-days registered: its storage folder survived its runs and its install key did
-/// not. Each case starts a "launch" as a process does: a new keyring and a new runtime over the same storage folder, then
-/// the certificate a lease needs. Two launches must be one install: one certificate, the same install key.
+/// SDK 4.0.5: a macOS tool on the SDK made an install certificate at every run, from one address: its storage folder
+/// survived its runs and its install key did not. Each case starts a "launch" as a process does: a new keyring and a
+/// new runtime over the same storage folder, then the certificate a lease needs. Two launches must be one install: one
+/// certificate, the same install key.
 final class InstallOnceTests: XCTestCase {
     override func tearDown() { InstallKeyring.keychainOverride.withLock { $0 = nil } }
 

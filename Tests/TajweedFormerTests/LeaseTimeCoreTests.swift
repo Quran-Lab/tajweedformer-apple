@@ -4,13 +4,13 @@ import XCTest
 @testable import TajweedFormer
 
 /// Spec fix 17 (18.4.7.3) through the SDK's own binding (`CoreOptional.leaseTime`, `CoreHost.leaseTime`) on a Core that
-/// has `qlc_lease_time` (quranlab-core clock-anchor): every signed time of clock_anchor.json (quranlab-core
-/// docs/spec-fixes/vectors, branch clock-anchor at e9f498a; the contract's test signer, which the test release pins), handed to
-/// a Core whose install key is the vectors' (lease.json's `install_ecdh`, install hash c5dc2834...). A verified time that
-/// answers no ask of this Core moves its clock forward only (`QLC_OK`, detail 4 `QLC_D_TIME_STALE`); a refused one
-/// changes nothing (`QLC_E_LEASE` and the detail of its check: 1 format, 2 signature, 3 install). The numbers are
-/// qlcore.h's from clock-anchor, written here because the pinned c3 header, which this test also compiles against,
-/// has no names for them. Skips on a Core without `qlc_lease_time` (c3: nothing is called).
+/// has `qlc_lease_time`: every signed time of clock_anchor.json (the contract's spec fix 17 vectors, signed by the
+/// contract's test signer, which the test release pins), handed to a Core whose install key is the vectors'
+/// (lease.json's `install_ecdh`, install hash c5dc2834...). A verified time that answers no ask of this Core moves its
+/// clock forward only (`QLC_OK`, detail 4 `QLC_D_TIME_STALE`); a refused one changes nothing (`QLC_E_LEASE` and the
+/// detail of its check: 1 format, 2 signature, 3 install). The numbers are qlcore.h's from spec fix 17, written here
+/// because the pinned c3 header, which this test also compiles against, has no names for them. Skips on a Core
+/// without `qlc_lease_time` (c3: nothing is called) and on a production Core.
 final class LeaseTimeCoreTests: XCTestCase {
     static let details = ["format": 1, "signature": 2, "install": 3]
     static let stale = 4
@@ -28,6 +28,11 @@ final class LeaseTimeCoreTests: XCTestCase {
     func testTheVectorsSignedTimes() throws {
         guard CoreOptional.leaseTime != nil else {
             throw XCTSkip("the linked Core (\(CoreHost.version)) has no qlc_lease_time: with it the SDK calls nothing")
+        }
+        // the vectors are signed by the contract's test signer, which only the test release pins (the production 4.1.0-c4
+        // exports qlc_lease_time too, and refuses them: signature)
+        guard CoreHost.version.hasPrefix("4.0.0-c1 ") else {
+            throw XCTSkip("the linked Core is \(CoreHost.version): the vectors' signer is the test release's")
         }
         let v = try V40.json("clock_anchor.json")
         let time = try XCTUnwrap(v["time"] as? [String: Any])

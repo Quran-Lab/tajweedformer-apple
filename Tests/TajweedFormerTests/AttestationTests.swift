@@ -40,7 +40,7 @@ final class AttestationTests: XCTestCase {
         XCTAssertEqual(Set(body.keys), ["platform", "bundle_id", "key_id", "challenge", "assertion"])
         XCTAssertEqual(body["key_id"] as? String, "fake-key-1")
         XCTAssertEqual(assert.headers["x-qlab-key"], CloudFixtures.key)
-        // the assertion is over SHA-256 of the fresh challenge, as qlab-api checks it
+        // the assertion is over SHA-256 of the fresh challenge, as the server checks it
         let challenge = try XCTUnwrap(body["challenge"] as? String)
         let assertion = try XCTUnwrap(Data(base64Encoded: body["assertion"] as! String))
         XCTAssertEqual(assertion, Data("assertion:fake-key-1:1:".utf8) + Data(SHA256.hash(data: Data(challenge.utf8))))

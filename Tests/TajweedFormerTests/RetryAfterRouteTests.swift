@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.2, contract 28.11 items 2, 3 and 6 (`sdk_4.0.0/ENDPOINTS_40.md`, dd76474): every route honours a 429's
+/// SDK 4.0.2, contract 28.11 items 2, 3 and 6 (`sdk_4.0.0/ENDPOINTS_40.md`): every route honours a 429's
 /// `Retry-After`, the essential ones included, and the hold outlives a restart of the process. A 429 with Retry-After
 /// 90: no request of that route for 90 s, then one; another host is never asked; a new process started 10 s after the
 /// 429 sends nothing on that route for the remaining 80 s. On the SDK's real HTTP code and its own callers over the
@@ -67,7 +67,7 @@ final class RetryAfterRouteTests: XCTestCase {
         }
     }
 
-    /// Contract e330c08 (28.11 item 2): on the `models` role a hold is per file path and host. A standby answers an
+    /// Contract 28.11 item 2: on the `models` role a hold is per file path and host. A standby answers an
     /// accelerator file with a 503 and `Retry-After: 3600` (it holds the CPU set only): that path is held on that host,
     /// and nothing else is, so a CPU file is still asked there; the held path is answered at once with no request.
     func testAModelFileHoldIsPerPathAndHost() async throws {

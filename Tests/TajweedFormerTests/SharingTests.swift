@@ -4,7 +4,7 @@ import XCTest
 @testable import TajweedFormer
 
 final class SharingTests: XCTestCase {
-    /// A stub qlab-api and R2 for sharing: the start and URL routes, and the PUTs to presigned URLs,
+    /// A stub API server and object storage for sharing: the start and URL routes, and the PUTs to presigned URLs,
     /// whose bodies it keeps. Each batch's URLs carry `X-Amz-Signature=b<batch>-<n>`, so a test can
     /// tell which batch a PUT used. `batch` is the URLs per answer; `put` can refuse a PUT (per
     /// attempt, 1-based). Since 2.0.3 it has the take list route (`POST /v1/uploads/{id}/takes`) as the server checks
@@ -55,7 +55,7 @@ final class SharingTests: XCTestCase {
         /// `POST /v1/uploads/{id}/takes` as the server checks it: the token and `x-qlab-contributor`, the upload known
         /// under that contributor (404 `not_found` otherwise), a closed body `{"takes":[{"start_ms","gap_ms"}]}` of 2
         /// to 256 entries, the first `{0, 0}`, `start_ms` strictly increasing and no further than the received audio
-        /// plus 1000 ms, `gap_ms` 0 to 60000 in hundreds (qlab-api 462b997; 10000 before). The list replaces any earlier one; 204.
+        /// plus 1000 ms, `gap_ms` 0 to 60000 in hundreds (10000 before). The list replaces any earlier one; 204.
         func takeList(_ s: StubProtocol.Seen) -> StubProtocol.Reply {
             func bad(_ why: String) -> StubProtocol.Reply { .json(["error": "invalid_body", "message": why], status: 400) }
             let id = String(s.path.dropFirst("/v1/uploads/".count).prefix(32))
@@ -127,7 +127,7 @@ final class SharingTests: XCTestCase {
             })
         }
 
-        /// The segments of upload `id` in R2, in order.
+        /// The segments of upload `id` in storage, in order.
         func segments(_ id: String) -> [Data] {
             objects.withLock { o in o.keys.filter { $0.hasPrefix("v1/\(id)/seg-") }.sorted().map { o[$0]! } }
         }
@@ -424,7 +424,7 @@ final class SharingTests: XCTestCase {
     }
 
     /// A 25 s session at 48 kHz: the start (the session JSON, answered with URLs), two segments PUT
-    /// straight to R2, each to its own presigned URL, while and after it runs, nothing else; the
+    /// straight to storage, each to its own presigned URL, while and after it runs, nothing else; the
     /// segments are the session's whole audio, ending the stream.
     func testASharedSessionStreamsItsSegmentsToR2() async throws {
         let server = Server()
@@ -466,7 +466,7 @@ final class SharingTests: XCTestCase {
             XCTAssertNil(p.headers["authorization"], "a plain PUT: the URL carries the signature")
             XCTAssertFalse(p.headers.keys.contains { $0.lowercased().hasPrefix("x-amz-") })
         }
-        XCTAssertEqual(StubProtocol.seen.filter { $0.path.hasPrefix("/v1/uploads") }.count, 1, "the Worker is called once")
+        XCTAssertEqual(StubProtocol.seen.filter { $0.path.hasPrefix("/v1/uploads") }.count, 1, "the API is called once")
         let segs = server.segments(item.id)
         let pages = try segs.map { try Self.pages($0) }
         XCTAssertEqual(pages[0].filter { $0.flags & 0x02 == 0 && $0.packets.first?.starts(with: Data("OpusTags".utf8)) != true }.count, 10)
@@ -544,7 +544,7 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(n, 0)
     }
 
-    /// A URL that R2 refuses (expired: 403 "Request has expired") is replaced by fresh URLs from
+    /// A URL that storage refuses (expired: 403 "Request has expired") is replaced by fresh URLs from
     /// the same segment, and the PUT is sent again on the new one.
     func testAnExpiredURLIsRenewed() async throws {
         let server = Server()
@@ -589,7 +589,7 @@ final class SharingTests: XCTestCase {
     }
 
     /// While a session runs the outbox asks for the next batch once 5 unused URLs remain, so the
-    /// following segments never wait for a Worker call; a finished session asks for nothing more.
+    /// following segments never wait for an API call; a finished session asks for nothing more.
     func testTheNextBatchComesWhenFiveRemain() async throws {
         let server = Server(batch: 6)
         StubProtocol.reset(server.handler)
@@ -786,7 +786,7 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(n, 0)
     }
 
-    /// Worker calls and R2 PUTs for a session of a given length, from the segment plan.
+    /// API calls and storage PUTs for a session of a given length, from the segment plan.
     func testRequestCountsBySessionLength() {
         func segments(_ seconds: Int) -> Int {
             var n = 0, t = 0
@@ -796,11 +796,11 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(segments(20), 2)
         XCTAssertEqual(segments(300), 7)
         XCTAssertEqual(segments(7_200), 122)
-        // one Worker call starts a session with 20 URLs; each further batch of 20 is one more call
+        // one API call starts a session with 20 URLs; each further batch of 20 is one more call
         func calls(_ seconds: Int) -> Int { 1 + max(0, segments(seconds) - 15 + 19) / 20 }
         XCTAssertEqual(calls(20), 1)
         XCTAssertEqual(calls(300), 1)
         XCTAssertEqual(calls(7_200), 7)
-        print("Worker calls: 20 s \(calls(20)), 5 min \(calls(300)), 2 h \(calls(7_200)); R2 PUTs: 20 s \(segments(20)), 5 min \(segments(300)), 2 h \(segments(7_200))")
+        print("API calls: 20 s \(calls(20)), 5 min \(calls(300)), 2 h \(calls(7_200)); storage PUTs: 20 s \(segments(20)), 5 min \(segments(300)), 2 h \(segments(7_200))")
     }
 }

@@ -8,7 +8,7 @@ struct Contribution: Sendable, Hashable, Identifiable {
     enum Status: Sendable, Hashable {
         /// Recording, waiting to upload, or uploading.
         case queued
-        /// Every segment of the ended session is in R2.
+        /// Every segment of the ended session is in Quran Lab's storage.
         case uploaded
         /// The server refused it for good, with its error code. The local copy is gone.
         case failed(code: String, message: String)
@@ -99,12 +99,12 @@ enum Contributor {
     private static func valid(_ s: String) -> Bool { s.count == 32 && s.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
 }
 
-/// qlab-api's sharing routes and the PUTs to R2.
+/// The API's sharing routes and the PUTs to storage.
 ///
 /// `POST /v1/uploads` (the session JSON, `x-qlab-id`) answers with presigned PUT URLs for segments
-/// 1 to 20, each for its own key `v1/{id}/seg-NNNNN.opus` (`.oga` for a FLAC session, 4.0), signed by the Worker (content-type
+/// 1 to 20, each for its own key `v1/{id}/seg-NNNNN.opus` (`.oga` for a FLAC session, 4.0), signed by the server (content-type
 /// `audio/ogg` signed, valid 7 days); `POST /v1/uploads/{id}/urls?from=n` answers the next batch, or
-/// fresh URLs for the same numbers. The segments go straight to R2 as plain PUTs to those URLs. That
+/// fresh URLs for the same numbers. The segments go straight to storage as plain PUTs to those URLs. That
 /// is all: nothing is sent at the end.
 struct ContributionClient: Sendable {
     let http: HTTPClient

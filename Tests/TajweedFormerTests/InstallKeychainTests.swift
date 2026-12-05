@@ -79,7 +79,7 @@ final class InstallKeychainTests: XCTestCase {
         XCTAssertTrue(([.notFound, .error(errSecInteractionNotAllowed)] as [KeychainAnswer]).contains(answer), "\(answer)")
     }
 
-    /// SDK 4.0.5 (the developer report of 11-23: a rebuilt ad hoc tool waited on a keychain dialog): an install key in the
+    /// SDK 4.0.5 (a developer report: a rebuilt ad hoc tool waited on a keychain dialog): an install key in the
     /// real login keychain made by another code signature (`/usr/bin/security`, whose access list names only itself).
     /// This process reads it without UI: at once, never a dialog. It either reads it (a keychain that lets it) and moves
     /// it to the SDK's file, or is refused, and then keeps a new key in the file; either way the next start reads the
@@ -316,7 +316,7 @@ extension InstallKeyDecisionTests {
         XCTAssertEqual(k.calls, [])
     }
 
-    /// SDK 4.0.5 (the developer report of 11-23): a key found in the login keychain is moved to the SDK's file at its first
+    /// SDK 4.0.5 (a developer report): a key found in the login keychain is moved to the SDK's file at its first
     /// read, so the login keychain is read once per install. Three starts of an upgraded Mac tool: the first reads the
     /// login keychain and writes the file; the next two read the file and never the login keychain. A file that cannot be
     /// written changes nothing (the key is the login keychain's, as before).

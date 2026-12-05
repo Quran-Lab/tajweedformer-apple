@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.2, contract 28.11 (`sdk_4.0.0/ENDPOINTS_40.md` dd76474, the Ramadan capacity model): every route honours a
+/// SDK 4.0.2, contract 28.11 (`sdk_4.0.0/ENDPOINTS_40.md`): every route honours a
 /// `Retry-After` on a 429 and on a 503 that carries one, a 429 asks no other host, and the routes that can wait
 /// (telemetry, error reports and issues, uploads) step back further after a 429, across restarts. On the SDK's real
 /// HTTP code over the stand-in server, with a clock the test moves (28.11 item 6).

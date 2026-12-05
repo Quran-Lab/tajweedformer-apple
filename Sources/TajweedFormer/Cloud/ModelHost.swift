@@ -8,7 +8,7 @@ enum ModelHost {
     static let defaultBase = URL(string: "https://cdn.quranlab.ai/models")!
 
     /// Where the manifest is read: the app's own base (`CloudOptions.cdnURL`), else Quran Lab's. A base a config
-    /// names is never used (the 4.0 config names none; qlab-api f7c5d2a). The manifest is signed either way.
+    /// names is never used (the 4.0 config names none). The manifest is signed either way.
     static func manifestBase(explicit: URL?) -> URL { explicit ?? defaultBase }
 
     /// A bare CDN host, the shape of older configurations: their files stay under `/hf`. A base with a path, such as

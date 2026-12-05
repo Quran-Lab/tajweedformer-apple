@@ -170,7 +170,7 @@ struct ModelFolder: Sendable {
         }
         guard verified.contains(m.tokens) else { throw .modelMissing("\(m.tokens) is not in \(directory.lastPathComponent)") }
         // SDK 4.0: accelerator programs are opened by the Core only (18.5.6), from their device forms; Core ML never reads
-        // the folder, so nothing in it is refused for not being listed. Tried before (a397d40 to 9d16fe0): every folder
+        // the folder, so nothing in it is refused for not being listed. Tried before: every folder
         // was given the problem "accelerator programs are opened by the Core", which made `coreML` nil for every build,
         // so the promotion's download stage refused every build (`verify`) and no Apple device was ever promoted.
         let vocab = try Vocabularies.vocabulary(sha256: m.tokensSHA256)

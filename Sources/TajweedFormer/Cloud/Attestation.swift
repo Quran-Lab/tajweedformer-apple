@@ -112,7 +112,7 @@ struct KeychainAttestKeyStore: AttestKeyStoring {
     func delete() { SecItemDelete(query as CFDictionary) }
 }
 
-/// SDK 4.0.2 (App Attest under load, the Ramadan capacity model): after an attestation that did not end in an attested
+/// SDK 4.0.2 (App Attest under load): after an attestation that did not end in an attested
 /// token or certificate (App Attest refused it on the device, `DCError.serverUnavailable` when Apple throttles the app
 /// among them, or the API did not take it), no new App Attest key is attested before a wait of 1 hour, doubling to 24
 /// hours. Meanwhile the token and the install certificate are unattested, as for a device without App Attest (ERRORS_40
@@ -154,7 +154,7 @@ struct APIToken: Codable, Sendable, Equatable {
     let app: String
 }
 
-/// Gets and caches the 24 h app token from qlab-api.
+/// Gets and caches the 24 h app token from the Quran Lab API.
 ///
 /// With App Attest (where supported) each install attests one key, once: challenge, new key,
 /// attestation, `/v1/attest`, and the key id goes into the Keychain. Every later token comes from an
@@ -244,7 +244,7 @@ actor TokenProvider {
 
     /// The `Retry-After` of the 429 an attest route answered with `error` (0 for any other failure). `route` is the
     /// route's hold key (`RetryAfterHolds.route`): `attest`, or `attest/challenge` for the challenge, which is a route of
-    /// its own (Mac, 11-26: read under `attest`, a challenge's 429 gave no floor, the owed attestation's next try came
+    /// its own (read under `attest`, a challenge's 429 gave no floor, the owed attestation's next try came
     /// before the hold's end and failed on the hold, and the wait that failure added went past the server's Retry-After).
     private func retryAfter(of error: CloudError, route: String) -> Int {
         guard case .rejected(429, _, _, _) = error else { return 0 }

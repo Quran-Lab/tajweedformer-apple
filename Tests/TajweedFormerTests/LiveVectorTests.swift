@@ -13,7 +13,7 @@ final class LiveVectorTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    /// The cases of a section, and that there are as many as the file of 9fa3085 holds.
+    /// The cases of a section, and that there are as many as the copied file holds.
     static func cases(_ name: String, _ count: Int) throws -> [[String: Any]] {
         let c = try XCTUnwrap(try vectors()[name] as? [[String: Any]], name)
         XCTAssertEqual(c.count, count, "every case of \(name) is read")

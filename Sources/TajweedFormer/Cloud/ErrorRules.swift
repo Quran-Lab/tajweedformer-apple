@@ -16,6 +16,10 @@ enum ErrorRules {
     static let notReported: Set<String> = ["invalid_argument", "client_exists", "session_open", "session_closed", "cancelled"]
     /// The `reason`s of a refusal that name the key itself (15.3): `invalid_key`.
     static let keyReasons: Set<String> = ["key_revoked", "key_unknown"]
+    /// 24.3 (ENDPOINTS_40.md 28.12): the reasons of no answer at all, which give the app the same code. `connect_timeout`:
+    /// the host's connect had not finished; where the connect cannot be seen (Apple, the web) it is a request that had no
+    /// status by 28.12's 10 s or its budget. Both read the same everywhere a reason of no answer is read.
+    static let noAnswer: Set<String> = ["network", "connect_timeout"]
 
     /// The code of the `TajweedError` the app gets for a failure at `stage` with `reason`, or `none` when the call
     /// goes on (a silent failure). `errorCode`: the server's `error` (or `reason`) of a refusal. errors40.py `code_for`.
@@ -50,7 +54,7 @@ enum ErrorRules {
             if reason == "grace" { return "none" }
             if reason == "stopped" { return errorCode.map { keyReasons.contains($0) } == true ? "invalid_key" : "server_rejected" }
             if reason == "refused" { return errorCode == "sdk_too_old" ? "sdk_too_old" : "server_rejected" }
-            if reason == "network" || reason == "expired" { return "needs_connection" }
+            if noAnswer.contains(reason) || reason == "expired" { return "needs_connection" }
             if attestationReasons.contains(reason) || reason == "invalid" { return "server_rejected" }
             return "download_failed"
         }
@@ -60,7 +64,7 @@ enum ErrorRules {
         }
         if onDevice == .complete, ["config", "register", "attest", "manifest"].contains(stage) { return "none" }
         if stage == "register" { return "none" }
-        if reason == "network" { return onDevice == .nothing ? "needs_connection" : "download_failed" }
+        if noAnswer.contains(reason) { return onDevice == .nothing ? "needs_connection" : "download_failed" }
         if stage == "config", reason == "unavailable" { return "model_unavailable" }
         if stage == "manifest", let c = ["signature": "signature_invalid", "parse": "model_invalid", "incompatible": "model_incompatible"][reason] {
             return c
@@ -106,7 +110,7 @@ enum ErrorRules {
     /// 24.1: whether a failure makes a report: never the app's own misuse, never a silent plain network failure.
     static func reported(stage: String, reason: String, code: String) -> Bool {
         if notReported.contains(code) { return false }
-        return !(code == "none" && reason == "network")
+        return !(code == "none" && noAnswer.contains(reason))
     }
 
     /// 24.5: `error\n<stage>\n<reason>\n<code>\n<status or 0>`.
@@ -122,7 +126,7 @@ enum ErrorRules {
     /// 24.8: the `failure_reasons` name of a download that failed with `reason`.
     static func telemetryReason(_ reason: String) -> String {
         switch reason {
-        case "network", "timeout": return "network"
+        case "network", "timeout", "connect_timeout": return "network"
         case "http", "rate_limited", "refused", "redirect", "invalid_answer": return "http"
         case "hash": return "hash_mismatch"
         case "signature": return "signature"

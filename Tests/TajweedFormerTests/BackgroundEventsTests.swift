@@ -88,7 +88,8 @@ final class BackgroundEventsTests: XCTestCase {
     /// An install asks the system for time once and gives it back however it ends: here two installs that fail,
     /// one on the network and one on a refusal of the model host. The system's assertion is a stand-in that counts.
     /// 4.0: through the public Client over the suite's stub API and CDN; 3.1.5 also ran a download that succeeds and
-    /// a launch that finds its model, which in 4.0 need a lease the Core holds (Stage B's staging run has both).
+    /// a launch that finds its model, which in 4.0 need a lease the Core holds (a device run over a real network has
+    /// both).
     func testAnInstallAsksForTimeOnceAndGivesItBackHoweverItEnds() async throws {
         let begun = Locked<[String]>([])
         let ended = Locked(0)

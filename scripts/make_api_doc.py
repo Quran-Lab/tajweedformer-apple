@@ -19,7 +19,9 @@ OUT = ROOT / "docs" / "api.md"
 
 ORDER = ["TajweedClient", "TajweedClientOptions", "TajweedModel", "TajweedSession", "TajweedSessionOptions", "TajweedHeads",
          "TajweedBackend", "TajweedChunk", "TajweedDecoded", "TajweedToken", "TajweedWord", "TajweedFrame", "TajweedHead",
-         "TajweedEvent", "TajweedTokens", "TajweedCalibration", "TajweedReference", "TajweedClip", "TajweedSharing",
+         "TajweedEvent", "TajweedTokens", "TajweedCalibration", "TajweedReference",
+         "TajweedReferenceWord", "TajweedReferenceUnitFlags", "TajweedReferenceMadd", "TajweedReferenceForm", "TajweedReferenceCrossAyah",
+         "TajweedMaddClass", "TajweedMaddKind", "TajweedFormStart", "TajweedFormEnd", "TajweedFormMode", "TajweedClip", "TajweedSharing",
          "TajweedAnalytics", "TajweedDiagnosis", "TajweedError", "Microphone"]
 
 DECL = re.compile(r"^( *)((?:@\w+(?:\([^)]*\))? +)*)public +(.*)$")

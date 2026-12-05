@@ -48,7 +48,7 @@ final class EndpointSet: @unchecked Sendable {
     private var typedRead = false
     private let pFile: URL?
     private let configIdentity: @Sendable () -> String?
-    /// How long a stored P is read back at a start (the task of 2026-11-23; 35.8 binds it to the config in force).
+    /// How long a stored P is read back at a start (35.8 binds it to the config in force).
     static let pKeptFor: TimeInterval = 24 * 3600
 
     /// `api` and `models` are the roles' hosts as origins (`https://<host>`; a test build's may name another scheme
@@ -163,7 +163,7 @@ final class EndpointSet: @unchecked Sendable {
     /// Whether `origin` is one of the role's hosts in force: the config's list while one is in force and names one,
     /// else the built-in list (a request on it goes through the role's order and is never asked before it). A lease
     /// folder's host that is not, a built-in host the config's list leaves out included, is asked first (28.4,
-    /// contract e330c08; web, Android and C read it so). To 4.0.2 a built-in host counted whatever the list said.
+    /// as web, Android and C read it). To 4.0.2 a built-in host counted whatever the list said.
     func isRoleHost(_ role: EndpointRole, _ origin: URL) -> Bool {
         lock.lock()
         defer { lock.unlock() }

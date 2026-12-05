@@ -199,7 +199,7 @@ extension HTTPClient {
         // to wait is not asked, the next host is
         let route = RetryAfterHolds.route(of: url, role: role)
         var held: (until: Date, wholeRoute: Bool)?
-        // 28.7 (SDK 4.0.2, contract 7cdb1ee): a request that skipped its first host for a hold asked no first host, and
+        // 28.7 (SDK 4.0.2): a request that skipped its first host for a hold asked no first host, and
         // its next host's answer is no failover report (`lastFailover` is told as before)
         var skippedFirst = false
         // SDK 4.0.5 (34.4): hosts whose request lost its hedge (no answer of theirs was read)
@@ -276,7 +276,7 @@ extension HTTPClient {
                     let taken = verdict.taken
                     if isFirst { firstCheck = verdict.check }
                     cls = Endpoints.answerClass(status: resp.status, body: resp.body, taken: taken)
-                    // SDK 4.0.2 (STEERING_40 34.6, contract 0d9f5d7): a model request of this kind (the build's manifest)
+                    // SDK 4.0.2 (STEERING_40 34.6): a model request of this kind (the build's manifest)
                     // counts on its host as a file does: its request, its bytes, one of `files` when it is the answer taken
                     if role == .models, let to = modelHosts.withLock({ $0 }), let name = t.host.host {
                         var s = ModelHostSample(host: name, ttfbMs: Int((t.ended.timeIntervalSince(t.sent) * 1000).rounded()),
@@ -482,7 +482,7 @@ extension HTTPClient {
 /// host (24.2 `host_role`, `fallback`): the cause of a failure made in that operation names them. An operation is a
 /// scope (`RequestTrace.scope`: a config refresh, a registration, a model install, a lease attempt) and its child
 /// tasks; outside one nothing is kept, so a cause never takes another operation's request.
-/// Tried before (df09971): a map keyed by the current task's hash, kept two minutes. A task is identified by its
+/// Tried before: a map keyed by the current task's hash, kept two minutes. A task is identified by its
 /// address, which a later task reuses, so a cause made without a request of its own (a stand-in transport, a
 /// background transfer) took the request of a task that had ended (ProtectedCoreTests in the full suite).
 enum RequestTrace {

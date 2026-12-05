@@ -243,9 +243,8 @@ final class DiagnosisTests: XCTestCase {
         XCTAssertEqual(d.lastError, "invalid_key")
     }
 
-    /// SDK 4.0.5: the
-    /// attestation and the last lease failure after `core`, only when known, and `lastFailover.check`; the section's
-    /// example, field for field.
+    /// SDK 4.0.5: the attestation and the last lease failure
+    /// after `core`, only when known, and `lastFailover.check`; the section's example, field for field.
     func testTheAttestationAndTheLastLeaseFailure() throws {
         var d = TajweedDiagnosis(sdkVersion: "4.0.5", sdkLatest: nil, key: .init(accepted: true, reason: nil), config: "fresh", model: nil,
                                  context: nil, backend: nil, microphone: "granted", storage: .init(models: [], sharingQueueBytes: 0),
@@ -282,7 +281,7 @@ final class DiagnosisTests: XCTestCase {
         XCTAssertTrue(d.json.contains("\"core\": \"4.0.0-c3 ios-arm64\", \"attestation\": {\"state\": \"attested\""), d.json)
     }
 
-    /// SDK 4.0, contract section 25 (DIAGNOSIS_40.md at e5623a8): `protected` after the eleven shared fields, only with a
+    /// SDK 4.0, contract section 25 (DIAGNOSIS_40.md): `protected` after the eleven shared fields, only with a
     /// runtime, its fields in the section's order: the section's example with an Apple key store, then its null rules.
     func testTheProtectedObjectOfSection25() throws {
         var d = TajweedDiagnosis(sdkVersion: "4.0.0", sdkLatest: nil, key: .init(accepted: true, reason: nil), config: "fresh", model: nil,

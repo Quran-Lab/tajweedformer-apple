@@ -47,8 +47,8 @@ final class ProtectionClassTests: UnreadableStorageTestCase {
             try Data("again".utf8).write(to: probe, options: [.atomic])
             replaced = ProtectionClassTests.protection(probe)
         } catch {
-            // SDK 4.0.5: a Mac whose session is locked (a laptop with its lid closed, 2026-11-23 17:16 to 19:02) refuses a
-            // write of the class complete: it shows nothing about the classes, and the tests are skipped
+            // SDK 4.0.5: a Mac whose session is locked (a laptop with its lid closed) refuses a write of the class
+            // complete: it shows nothing about the classes, and the tests are skipped
             print("PROTECTION-MEASURE: this machine refused the probe's write (\(error.localizedDescription)); a locked session refuses the class complete")
             return false
         }
@@ -127,6 +127,7 @@ final class ProtectionClassTests: UnreadableStorageTestCase {
         XCTAssertEqual(visited.sorted(), ["accelerator", "accelerator/promotions.json", "cloud", "cloud/sharing-state.json", "models",
                                           "models/v4.0", "models/v4.0/rev", "models/v4.0/rev/layers.zfw", "outbox", "outbox/abc",
                                           "outbox/abc/seg-00001.opus"])
-        XCTAssertEqual(StorageProtection.own, ["cloud", "models", "outbox", "accelerator", "core"], "SDK 4.0: the Core's state and journal")
+        XCTAssertEqual(StorageProtection.own, ["cloud", "models", "outbox", "accelerator", "core", "reference"],
+                       "SDK 4.0: the Core's state and journal; 4.1.0: the reference packs")
     }
 }

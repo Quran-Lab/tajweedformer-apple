@@ -354,7 +354,7 @@ final class ProtectedCoreTests: XCTestCase {
         s.transport.bodies("v1/model-key").map { (($0["core"] as? [String: Any])?["piece"] as? Int) ?? -1 }
     }
 
-    /// Spec fix 16 (quranlab-core d128af8, contract c7f6e9b): each answer's piece goes to the Core right after the
+    /// Spec fix 16: each answer's piece goes to the Core right after the
     /// accept, always, and the Core keeps it pending until the next model open. The vectors' build has no layout, so no
     /// model opens here: every lease asks under no piece, whatever the answers handed over (a piece with a changed
     /// signature byte among them), also after a restart from the saved state. The sequences with model opens are
@@ -413,12 +413,12 @@ final class ProtectedCoreTests: XCTestCase {
             guard case .serverRejected(403, "lease_integrity_failed", _, _) = error else { return XCTFail("\(error)") }
         }
         XCTAssertEqual(s.transport.bodies("v1/model-key").count, 1)
-        // ERRORS_40 24.3 (69326fb): the report's error_code is the check the answer names
+        // ERRORS_40 24.3: the report's error_code is the check the answer names
         XCTAssertEqual(s.runtime.lastFailure.withLock { $0 }?.cause,
                        ErrorCause(stage: "lease", reason: "integrity_failed", httpStatus: 403, errorCode: "core"))
     }
 
-    /// ERRORS_40 24.3 (69326fb): a verdict refused at the lease: `integrity_failed`, `error_code` `verdict:boot`, the
+    /// ERRORS_40 24.3: a verdict refused at the lease: `integrity_failed`, `error_code` `verdict:boot`, the
     /// developer's message names the check, and the app's code is `server_rejected`.
     func testAnIntegrityRefusalOfTheLeaseNamesItsCheck() async throws {
         let s = try prepare(answer: { (r: URLRequest, _: Int) -> HTTPClient.Response? in
@@ -437,7 +437,7 @@ final class ProtectedCoreTests: XCTestCase {
         }
     }
 
-    // MARK: 18.4.7.1, the grace when Quran Lab cannot be reached
+    // MARK: 18.4.7.1, the grace when Quran Lab cannot be reached (Core c3)
 
     /// Clocks the test moves: the wall and the boot clock together, on one boot (the Core's clock is the lease's anchor
     /// plus the boot clock, 18.4.7).
@@ -546,7 +546,7 @@ final class ProtectedCoreTests: XCTestCase {
         try await Task.sleep(nanoseconds: 3_500_000_000)
     }
 
-    /// 18.4.7.3 item 6 (SDK 4.0.2, dd76474): a run of 503 lease_unavailable with Retry-After 30 gives waits between 600
+    /// 18.4.7.3 item 6 (SDK 4.0.2): a run of 503 lease_unavailable with Retry-After 30 gives waits between 600
     /// and 1800 s, never 30 (4.0.1 waited the 30), and not one value each time; a valid lease opens with no request while
     /// a retry waits.
     func testTheRefreshBacksOffWhatever503sRetryAfterSays() async throws {
@@ -584,7 +584,7 @@ final class ProtectedCoreTests: XCTestCase {
         XCTAssertGreaterThan(first.expiresAt, clocks.wallMs() / 1000)
     }
 
-    /// 18.4.7.3 items 5 and 6, 28.11 item 3 (SDK 4.0.2, dd76474): the row and its next attempt outlive a restart: a new
+    /// 18.4.7.3 items 5 and 6, 28.11 item 3 (SDK 4.0.2): the row and its next attempt outlive a restart: a new
     /// process on the same storage sends nothing on the lease route before the kept time (its refresh is due and
     /// waits), then its refresh asks, and the lease it gets ends the row on disk too.
     func testARestartWhileARetryWaitsSendsNothingBeforeTheKeptTime() async throws {
@@ -672,10 +672,10 @@ final class ProtectedCoreTests: XCTestCase {
         XCTAssertEqual(rec.refreshAfter, Int64(try XCTUnwrap(s.fields["refresh_after"] as? Int)))
     }
 
-    // MARK: the grace fault matrix (Stage B Apple): each answer of the lease route past exp, through the real Core
+    // MARK: the grace fault matrix: each answer of the lease route past exp, through the real Core
 
     /// One fault past exp: what the lease route answers, how far past exp the open is, and what must happen. The
-    /// answers are the ones a fault proxy gives (the staging rows' set); the Core, its clocks and saved state are real.
+    /// answers are the ones a fault proxy gives; the Core, its clocks and saved state are real.
     struct GraceFault {
         let name: String
         let pastExp: Int64

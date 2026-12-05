@@ -339,7 +339,7 @@ final class LeaseFailoverTests: XCTestCase {
         XCTAssertEqual(slow.asked(), [Self.names[0]], "a 429 is never taken to another host")
     }
 
-    /// 28.7, the report of an open in grace (E6 found it without the two fields): lease, grace, host_role api, and
+    /// 28.7, the report of an open in grace (it once came without the two fields): lease, grace, host_role api, and
     /// fallback true when the attempt asked more than one host (every host unreachable), false when only the first was
     /// asked (a 429 is never taken to another host).
     func testTheGraceReportNamesItsRoleAndFallback() async throws {
@@ -364,10 +364,10 @@ final class LeaseFailoverTests: XCTestCase {
         XCTAssertEqual([s.hostRole ?? "-", s.fallback.map { $0 ? "true" : "false" } ?? "-"], ["api", "false"])
     }
 
-    // MARK: SDK 4.0.5, contract ATTEST_40.md 40.5 and 40.6 (UNTESTED on the Mac when written, 11-25)
+    // MARK: SDK 4.0.5, contract ATTEST_40.md 40.5 and 40.6
 
-    /// Every api host answers 200 with a lease the Core refuses (the 2026-11-24 reports, "lease, expired, -5", had no
-    /// more than that): each host is asked (28.5), and the cause names the check the Core's refusal is (not the status),
+    /// Every api host answers 200 with a lease the Core refuses (reports of "lease, expired, -5" had no more than
+    /// that): each host is asked (28.5), and the cause names the check the Core's refusal is (not the status),
     /// reason invalid_answer, status 200, role api, fallback true, and a chain with one hop per host (first, then the
     /// standbys, never a name). The app's code is download_failed: an answer is never needs_connection (24.4 rule 2).
     /// SDK 4.0.5 (ATTEST_40.md 40.2 item 4): no model on the device yet, the app asked for one that did not come, an
@@ -453,7 +453,7 @@ final class LeaseFailoverTests: XCTestCase {
         XCTAssertEqual(d.lastFailure?.chain.count, 4)
     }
 
-    // MARK: SDK 4.0.5, contract ATTEST_40.md 40.2 item 10 (UNTESTED on the Mac when written, 11-25)
+    // MARK: SDK 4.0.5, contract ATTEST_40.md 40.2 item 10
 
     /// Two install keys: the rig's (generation 1) and the next one (2), current once promoted.
     final class TwoKeys: InstallKeySource, @unchecked Sendable {
@@ -633,7 +633,7 @@ final class LeaseFailoverTests: XCTestCase {
 
     // MARK: 28.11, the lease route held by a Retry-After (SDK 4.0.2)
 
-    /// 28.11 item 6 and 18.4.7.3 item 4 (dd76474): a 429 with Retry-After 90 on the lease route asks no other host;
+    /// 28.11 item 6 and 18.4.7.3 item 4: a 429 with Retry-After 90 on the lease route asks no other host;
     /// for 90 s a call with no lease fails as that answer did and sends nothing (no challenge either), in this process
     /// and in a new one started 10 s after the 429; then one request, and a lease. The held calls move no retry wait.
     func testA429OnTheLeaseRouteHoldsItAcrossARestart() async throws {

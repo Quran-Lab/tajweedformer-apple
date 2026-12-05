@@ -20,8 +20,8 @@ final class SharingDeckTests: XCTestCase {
         QuranLab.configure(key: nil, options: .init(cloud: nil), cloud: nil)
     }
 
-    /// The SHA-256 of each published deck (the contract's `sharing_copy/READY`, deck 2026-11-19.1: the strings of
-    /// 2026-11-15.1 without the four `sheet.guardian` strings, contract sdk-4.0.0-protected dac6627, unchanged at 3c62bf3).
+    /// The SHA-256 of each published deck (the contract's sharing copy, deck 2026-11-19.1: the strings of 2026-11-15.1
+    /// without the four `sheet.guardian` strings), which the bundle holds byte for byte.
     static let published: [String: String] = [
         "en": "4011ed13cb1683348cc2d26c8b5a6adf96ebeb4bc5143cb77eb72104d5992d21",
         "ar": "1159dff6482b974798d46686855c0ff0b90293f4ee7bc9890b17c76596cfc474",

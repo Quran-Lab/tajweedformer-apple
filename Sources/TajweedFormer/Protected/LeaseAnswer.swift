@@ -75,7 +75,7 @@ struct LeaseAnswer: Sendable, Equatable {
     let certificate: String?
     /// An optional data piece for the Core (spec fix 12): data, never code.
     let piece: Data?
-    /// The server's signed time (spec fix 17, 18.4.7.3), for a Core that reads it (`CoreHost.leaseTime`); nil from a
+    /// The server's signed time (spec fix 17, 18.4.7.4), for a Core that reads it (`CoreHost.leaseTime`); nil from a
     /// server before it.
     var time: String? = nil
 
@@ -84,7 +84,7 @@ struct LeaseAnswer: Sendable, Equatable {
     /// The answer, and the first check of 40.5 it fails before the Core sees its lease, in the contract's order: JSON,
     /// `v`, `lease`, `iat`, `exp`, `refresh_after`, `base`. The answer is given back whenever its lease and times read (a
     /// `base` that is not one leaves it nil, as before 4.0.5, and is the check `schema:base`); `base_host` is the
-    /// caller's (`ProtectedRuntime.acceptedBase`, which also takes a test's staging host).
+    /// caller's (`ProtectedRuntime.acceptedBase`, which also takes a test server's host in debug builds).
     static func read(_ body: Data) -> (answer: LeaseAnswer?, check: String?) {
         guard let any = AnswerCheck.json(body) else { return (nil, AnswerCheck.notJSON) }
         guard let o = any as? [String: Any], (o["v"] as? Int) == 1 else { return (nil, AnswerCheck.leaseV) }
@@ -106,7 +106,7 @@ struct LeaseAnswer: Sendable, Equatable {
         return (answer, base == nil ? AnswerCheck.leaseBase : nil)
     }
 
-    /// The first check of 40.5 the answer fails, `base_host` included (the allow-list of 28.4 alone, no staging host).
+    /// The first check of 40.5 the answer fails, `base_host` included (the allow-list of 28.4 alone, no test host).
     static func check(_ body: Data) -> String? {
         let r = read(body)
         if let c = r.check { return c }

@@ -76,9 +76,9 @@ enum PromotionReason: String, Sendable, Codable, CaseIterable {
     /// The app was quit normally (willTerminate) while a compile, load or first inference ran: not a crash, retried
     /// with the backoff.
     case interrupted
-    /// SDK 4.0.5 (ACCEL_40 21.2, the 19th reason, contract c222a05): the lease in force does not allow accelerator
+    /// SDK 4.0.5 (ACCEL_40 21.2, the 19th reason): the lease in force does not allow accelerator
     /// programs (an install that is not attested, or a development key's), so no attempt starts. Counted under this
-    /// name while `AcceleratorController.sendsNotAttested` is on (qlab-api takes it since 2026-11-23); `denylist` off.
+    /// name while `AcceleratorController.sendsNotAttested` is on (the server accepts it); `denylist` off.
     case notAttested = "not_attested"
 
     /// Failures that the same model revision on the same OS build would repeat: never retried for the key.
@@ -695,7 +695,7 @@ struct PromotionConditions: Sendable, Equatable {
     ///   build), which is all a BGProcessingTask while charging could do;
     /// - a device locked during the compile takes the key of that protection away 10 s later, and the next page of
     ///   weights read is a SIGBUS: EXC_BAD_ACCESS KERN_MEMORY_ERROR in MIL::IRTensorValue::GetDataView<Fp16>, 14.9 s
-    ///   into a compile with the app in the background (an iPhone 13 Pro Max on iOS 27.2.1, SDK 4.0.2, 2026-11-24).
+    ///   into a compile with the app in the background (an iPhone on SDK 4.0.2).
     /// This gate keeps a compile from starting in either state; one under way when the learner locks the device still
     /// fails that way until the Core writes the package with a lesser protection or loads the program from memory.
     func blocker(for stage: PromotionStage, prepares: Bool = false) -> String? {

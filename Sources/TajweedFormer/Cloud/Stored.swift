@@ -42,6 +42,12 @@ enum StoredRead<Value> {
         return false
     }
 
+    /// It is there and the system does not give it now (it may read at the next need); a damaged item is not this.
+    var refusedNow: Bool {
+        if case .unreadable(.refused) = self { return true }
+        return false
+    }
+
     func map<T>(_ transform: (Value) -> T) -> StoredRead<T> {
         switch self {
         case .missing: return .missing
@@ -178,7 +184,7 @@ enum StorageProtection {
     }
 
     /// The SDK's own folders in a storage folder.
-    static let own = ["cloud", "models", "outbox", "accelerator", "core"]
+    static let own = ["cloud", "models", "outbox", "accelerator", "core", "reference"]
 
     /// Every path the walk of a start visits: the SDK's own folders that are there, and every file and folder in
     /// them. Not the storage folder itself, and nothing else that lies in it.

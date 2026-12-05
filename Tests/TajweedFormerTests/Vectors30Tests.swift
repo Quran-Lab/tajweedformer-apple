@@ -342,8 +342,8 @@ final class NamesVectorTests: XCTestCase {
         XCTAssertEqual(options["topK_default"] as? Int, TajweedSessionOptions().topK)
         XCTAssertNil(TajweedSessionOptions().endOnSilenceMs)
         let client = try XCTUnwrap(v["client_options"] as? [String: [String]])
-        // SDK 4.0 (owner decision 11-16): the 3.0 vector's `analytics` option is gone; anonymous analytics are always
-        // on and the signed config's flags.analytics is the only off switch
+        // SDK 4.0: the 3.0 vector's `analytics` option is gone; anonymous analytics are always on and the signed
+        // config's flags.analytics is the only off switch
         XCTAssertEqual(client["analytics"], ["on", "off"], "the 3.0 vector, unchanged")
         XCTAssertFalse(Mirror(reflecting: TajweedClientOptions()).children.contains { $0.label == "analytics" })
         // SDK 4.0: the 3.0 vector's `audience` option is 3.x only and is

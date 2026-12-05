@@ -62,7 +62,7 @@ enum LeaseRefusal: Equatable, Sendable {
         case .sdkTooOld:
             return .serverRejected(status: 403, code: "sdk_too_old", message: message)
         case .refused(let code, let why):
-            // a 403 lease_integrity_failed carries its check as the reason (24.3, 69326fb): the developer's message
+            // a 403 lease_integrity_failed carries its check as the reason (24.3): the developer's message
             // names it (TajweedError), and the app's code stays server_rejected
             return .serverRejected(status: status, code: code, message: why.map { "\(message) (\($0))" } ?? message,
                                    reason: code == "lease_integrity_failed" ? HTTPClient.reason(o) : nil)
@@ -76,7 +76,7 @@ enum LeaseRefusal: Equatable, Sendable {
     }
 }
 
-/// When the SDK asks for a lease by itself (18.4.7, 18.4.7.3 as dd76474): at the first app start or model open after
+/// When the SDK asks for a lease by itself (18.4.7, 18.4.7.3): at the first app start or model open after
 /// `refresh_after`, and after a failed attempt (a 5xx, a 429, no answer) not before a wait drawn afresh, uniformly, from
 /// 600 to 1800 s, so installs that failed together do not come back together. An answer's `Retry-After` is the floor:
 /// the wait is the larger of it and the drawn time. The row is kept with the SDK's state across restarts (28.11 item 3)

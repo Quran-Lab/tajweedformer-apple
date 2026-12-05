@@ -1,5 +1,5 @@
 {
- "section": "PROTECTED_MODEL.md 18.4.7.3 (spec fix 17)",
+ "section": "PROTECTED_MODEL.md 18.4.7.4 (spec fix 17)",
  "note": "Test keys only, made by protected40.py from fixed labels (stream(label, n): SHA-256 of the label and a 32-bit little-endian counter, concatenated). No SDK trusts them.",
  "signer": {
   "seed_hex": "50fb0388ef36ffc3f7f695f2c11c468e72f16bbcb66e45a21d0738badf94b5e3",

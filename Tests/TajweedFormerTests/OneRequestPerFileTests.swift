@@ -3,13 +3,13 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.2, SPEC 16.7: one request per model file. A fresh install of the default context's CPU
-/// set and the Core ML build of a stand-in build with the file list of manifest_40.json and the sizes the CDN logs of
-/// 2026-11-21 give for the release build (the weights 54.8 MB, the Core ML package's weights 130 MB, three context
+/// SDK 4.0.2, SPEC 16.7: one request per model file. A fresh install of the default context's CPU set and the Core ML
+/// build of a stand-in build with the file list of manifest_40.json and the sizes the CDN logs give for the release
+/// build (the weights 54.8 MB, the Core ML package's weights 130 MB, three context
 /// files of 1.4 MB in all, four small files of 0.4 MB; the keep table and the self-test clip small),
 /// from the stand-in server through the SDK's installer and CDN client: the model-file requests and their Range
 /// headers are counted. Then the same install with the transfer of the largest file cut once: one resume, from the
-/// byte the cut left, with `If-Range`. The same test on 4.0.1 (cf13697, its default ranges of 8 MiB) counted 32
+/// byte the cut left, with `If-Range`. The same test on 4.0.1 (its default ranges of 8 MiB) counted 32
 /// requests for this install.
 final class OneRequestPerFileTests: XCTestCase {
     static let base = URL(string: "https://cdn.quranlab.ai/models/Quran-Lab/tajweedformer-v4/\(String(repeating: "e", count: 40))/sdk/v4.0/")!

@@ -3,8 +3,8 @@ import XCTest
 @testable import TajweedFormer
 
 /// SDK 4.0.1, contract section 28 (`sdk_4.0.0/ENDPOINTS_40.md`): `vectors/endpoints_40.json` (copied into
-/// Fixtures/vectors40 from 564c144, the final section 28 with a fourth host per role) replayed on the SDK's own rules: the roles and limits, `hosts` through the
-/// allow-list (`Endpoints.hostAllowed`), `config_lists` through `Endpoints.roleList`, `bases` through
+/// Fixtures/vectors40: the final section 28, with a fourth host per role) replayed on the SDK's own rules: the roles and
+/// limits, `hosts` through the allow-list (`Endpoints.hostAllowed`), `config_lists` through `Endpoints.roleList`, `bases` through
 /// `Endpoints.baseParts` and the order of the build's first model request (`EndpointSet.order`), `answers` through
 /// `Endpoints.answerClass`, and every `requests` sequence of the `api` and `models` roles through an `EndpointSet` on a
 /// fake clock (the order, the sticky host, the probe back, a config list that changes), and `first_manifest` through
@@ -72,7 +72,7 @@ final class EndpointsVectorTests: XCTestCase {
             let parts = Endpoints.baseParts(base)
             let accepted = try XCTUnwrap(c["accepted"] as? Bool)
             XCTAssertEqual(parts != nil, accepted, name)
-            // a lease answer's folder is taken only when it is a base of 28.4: the answer as qlab-api writes it, read by
+            // a lease answer's folder is taken only when it is a base of 28.4: the answer as the server writes it, read by
             // LeaseAnswer.parse, then ProtectedRuntime.acceptedBase
             let answer = try JSONSerialization.data(withJSONObject: ["v": 1, "lease": "AQID", "iat": 1, "exp": 2, "refresh_after": 1, "base": base])
             let parsed = try XCTUnwrap(LeaseAnswer.parse(answer), name)
@@ -196,7 +196,7 @@ final class EndpointsVectorTests: XCTestCase {
     }
 
     /// 28.4: the manifest of a build before the install holds a lease of it comes from the folder
-    /// qlab-api names in every lease answer (the model base's path, the config's model, the build, its folder); with a
+    /// the server names in every lease answer (the model base's path, the config's model, the build, its folder); with a
     /// lease held, from that lease's folder; through the models order, a folder host that is not one of the role's
     /// first. Every host answers 503 here, so the request asks them all, in order.
     func testFirstManifest() async throws {

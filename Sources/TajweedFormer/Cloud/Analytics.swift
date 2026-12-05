@@ -219,25 +219,25 @@ enum DownloadFailure: String, Sendable, CaseIterable {
 /// Tried and rejected: one payload per completed day (2.0.0: a day's sessions reached the portal a day late);
 /// re-sending the whole day so far at each send point (the server would count every send).
 final class AnalyticsStore: Sendable {
-    /// SDK 4.0.2 (STEERING_40 34.6): whether the daily telemetry carries `hosts`. On: qlab-api takes `hosts` on
-    /// `POST /v1/events` since 2026-11-21 (version 78b54062; anything but 34.6's entries is a 400). Off, the counts are
+    /// SDK 4.0.2 (STEERING_40 34.6): whether the daily telemetry carries `hosts`. On: the server accepts `hosts` on
+    /// `POST /v1/events` (anything but 34.6's entries is a 400). Off, the counts are
     /// still measured and kept with the day, and left out of its delta; turning it off is this one line.
     static let sendsHostCounts = Locked(true)
-    /// SDK 4.0.5 (API_40 37.6 item 1): whether the daily telemetry carries `api` and `ready`. ON: qlab-api takes them on
-    /// `POST /v1/events` since 2026-11-23 13:55Z (4757fd5, version ac01594d; the body is a closed schema, so a server
+    /// SDK 4.0.5 (API_40 37.6 item 1): whether the daily telemetry carries `api` and `ready`. ON: the server
+    /// accepts them on `POST /v1/events` (the body is a closed schema, so a server
     /// without them answers 400 and the delta is dropped). Off, they are still counted and kept with the day, and left
     /// out of its delta when it is sealed; turning it off is this one line.
     static let sendsApiCounts = Locked(true)
-    /// SDK 4.0.5 (STEERING_40 34.9.7): whether `hosts` entries carry `moves` and `outcome`. ON: qlab-api takes them since
-    /// the 404b push (2026-11-23 12:11Z, dl-moves-404). Off, they are counted and left out of the entries.
+    /// SDK 4.0.5 (STEERING_40 34.9.7): whether `hosts` entries carry `moves` and `outcome`. ON: the server
+    /// accepts them. Off, they are counted and left out of the entries.
     static let sendsDownloadMoves = Locked(true)
     /// SDK 4.0.5 (SPLIT_40 35.9): whether `hosts` entries carry section 35's five fields (`probes`, `would_probe`,
-    /// `gain`, `wasted`, `arms`). OFF until qlab-api's deploy that takes them is confirmed (their branch was in test on
-    /// 11-23; an entry with a key the server does not know is a 400 and the delta is dropped). Off, they are
+    /// `gain`, `wasted`, `arms`). OFF until the server is confirmed to accept them (an entry
+    /// with a key the server does not know is a 400 and the delta is dropped). Off, they are
     /// counted and left out of the entries.
     static let sendsSplitFields = Locked(false)
     /// SDK 4.0.5 (CONTINUITY_40 38.8, 38.9): whether `downloads` entries carry `resumed_kb`, `resume_ms`, `continued`,
-    /// `handed` and `restarted`. ON: qlab-api takes them since 2026-11-23 15:27Z (7f02471, the `dr1` point; the schemas
+    /// `handed` and `restarted`. ON: the server accepts them (the schemas
     /// are closed, so a server without them answers 400 and the delta is dropped). Off, they are still counted with the
     /// day's entries and left out of what is sent; turning it off is this one line.
     static let sendsContinuity = Locked(true)
@@ -347,15 +347,15 @@ final class AnalyticsStore: Sendable {
         }
     }
 
-    /// SDK 4.0.5: whether the promotions entries carry `live`. ON: qlab-api takes it since
-    /// 2026-11-23 15:27Z (7f02471, the `p7` and `p8` points; the schemas are closed, so a server without it answers 400
+    /// SDK 4.0.5: whether the promotions entries carry `live`. ON: the server accepts it
+    /// (the schemas are closed, so a server without it answers 400
     /// and the whole delta is dropped). Off, `live` is still counted and kept with the day, and left out of its delta;
     /// turning it off is this one line. (A switch, not a constant, so the tests check both.)
     static let livePromotionsSent = Locked(true)
 
     /// SDK 4.0.5: whether the promotions entries carry `not_now` (a compile or load the
-    /// device's lock or the app's leaving cut, counted apart from every failure). ON: qlab-api takes it since
-    /// 2026-11-26 13:46Z (cd0f715) from bodies of SDK 4.0.5 and later; its promotions schema is
+    /// device's lock or the app's leaving cut, counted apart from every failure). ON: the server accepts it
+    /// from bodies of SDK 4.0.5 and later; its promotions schema is
     /// closed, so a server without it answers 400 and the whole delta is dropped. Off, it is still counted and kept
     /// with the day, and left out of its delta; turning it off is this one line. (A switch, not a constant, so the
     /// tests check both.)
@@ -372,6 +372,10 @@ final class AnalyticsStore: Sendable {
         // app-reported (SDK 3.0.0): `reportRecited` and `reportChecks`
         var ayahs = 0
         var surahAyahs: [String: Int] = [:]
+        /// SDK 4.1.0 (ANALYTICS_40.md 22.7): per ayah (`"<surah>:<ayah>"`), how many measured takes held it, counted in
+        /// the step that adds the take's range to `ayahs` and `surah_ayahs`. Sent as `ayah_counts` (optional so a day
+        /// saved by 4.0.5 decodes).
+        var ayahCounts: [String: Int]?
         var words = 0
         var ruleChecks: [String: Int] = [:]
         var ruleFlags: [String: Int] = [:]
@@ -395,12 +399,12 @@ final class AnalyticsStore: Sendable {
 
         var isEmpty: Bool {
             cohorts.isEmpty && coverage.isEmpty && downloads.isEmpty && launches == 0 && ayahs == 0 && surahAyahs.isEmpty && words == 0
-                && ruleChecks.isEmpty && shareAsked == 0 && shareYes == 0 && shareNo == 0 && promotions.isEmpty && (v4?.isEmpty ?? true)
+                && (ayahCounts?.isEmpty ?? true) && ruleChecks.isEmpty && shareAsked == 0 && shareYes == 0 && shareNo == 0 && promotions.isEmpty && (v4?.isEmpty ?? true)
                 && ((hosts?.isEmpty ?? true) || !AnalyticsStore.sendsHostCounts.withLock { $0 })
                 && (((api?.isEmpty ?? true) && ready == nil) || !AnalyticsStore.sendsApiCounts.withLock { $0 })
         }
 
-        /// SDK 4.0.5 (API_40 37.4, contract 222c408): an idle delta, whose only content would be `api` entries of the
+        /// SDK 4.0.5 (API_40 37.4): an idle delta, whose only content would be `api` entries of the
         /// `events` route, none of them with a failure: an idle install's own sends. It is not sealed: its counts wait
         /// for a delta with other content (a count of PLATFORM_CLIENT 6, `hosts`, `ready`, another route's `api`), and
         /// at 00:00 UTC they are dropped, never sent alone. Without this, every send carried the counts of the send
@@ -432,6 +436,9 @@ final class AnalyticsStore: Sendable {
         var rules: [String: [String]]?
         /// SDK 4.0: takes open in the Core's recited journal and not counted yet, by take id (17.6).
         var recitedPending: [String: PendingTake]?
+        /// SDK 4.1.0 (ANALYTICS_40 22.8 item 4): the SDK's own blank takes, the last few, persisted before each goes into
+        /// the Core's journal (a recovery leaves them as they are).
+        var recitedBlanks: [String]?
         /// SDK 4.0: this install's own days (17.8, 17.9), and the analytics session that is open (`session_s`).
         var learner: LearnerJournal?
         var openSession: OpenAnalyticsSession?
@@ -498,6 +505,9 @@ final class AnalyticsStore: Sendable {
     let judgedAyahs = Locked(Set<Int>())
     /// The groups of 17.8 and 17.9 the signed config switches off (`flags.metrics`), set at each send point.
     let metricsOff = Locked(Set<String>())
+    /// SDK 4.1.0 (22.7.3 item 3): the most bytes a sealed body may have before more of its smallest ayah counts are
+    /// dropped (`AyahCounts.bodyMax`; tests lower it).
+    let bodyLimit = Locked(AyahCounts.bodyMax)
     /// R10: the learner's days in the Core's journal (set by the Client); nil keeps them in the state (`State.learner`).
     let learnerDays = Locked<(any LearnerDaysSource)?>(nil)
     private let state: Locked<State>
@@ -552,9 +562,10 @@ final class AnalyticsStore: Sendable {
         record(.sessionAborted(cohort: o.cohort))
     }
 
-    func mutate(_ body: (inout Day, inout State) -> Void) {
+    /// SDK 4.1.0: `day`, the UTC day to count into when it is not today's (a take's own day).
+    func mutate(day: String? = nil, _ body: (inout Day, inout State) -> Void) {
         guard enabled else { return }
-        let d = TelemetryDay.string(clock())
+        let d = day ?? TelemetryDay.string(clock())
         state.withLock { s in
             var x = s.open[d] ?? Day(day: d)
             body(&x, &s)
@@ -872,8 +883,9 @@ final class AnalyticsStore: Sendable {
     /// sessions (the extras' counts go to the largest). `reported` lists exactly those of the six app-reported fields
     /// that this body carries, and is absent when it carries none: it is built here, from the body, so the two cannot
     /// disagree.
+    /// SDK 4.1.0: `ayahKeep`, the most `ayah_counts` keys (22.7.3; fewer when the body would be over its bytes).
     func payload(_ d: Day, reportID: String, sealedBefore: Set<String> = [], apiRoutesBefore: Set<String> = [],
-                 readyBefore: Bool = false, apiOrder: [String] = []) -> [String: Any] {
+                 readyBefore: Bool = false, apiOrder: [String] = [], ayahKeep: Int = AyahCounts.maxKeys) -> [String: Any] {
         var cs = d.cohorts.values.sorted { ($0.sessions, $0.cohort.key) > ($1.sessions, $1.cohort.key) }
         if cs.count > 16 {
             for extra in cs[16...] { cs[0].merge(extra) }
@@ -943,6 +955,13 @@ final class AnalyticsStore: Sendable {
         }
         let perSurah = surahs(d.surahAyahs)
         if !perSurah.isEmpty { p["surah_ayahs"] = perSurah }
+        // SDK 4.1.0 (ANALYTICS_40.md 22.7): per ayah, how many measured takes of this delta held it, at most 2,000 keys,
+        // and how many ayahs that left out; SDK-measured, so never listed in `reported`
+        let perAyah = AyahCounts.wire(d.ayahCounts ?? [:], keep: ayahKeep)
+        if !perAyah.counts.isEmpty {
+            p["ayah_counts"] = perAyah.counts
+            if perAyah.dropped > 0 { p["ayah_counts_dropped"] = perAyah.dropped }
+        }
         if d.words > 0 { p["words"] = Self.clip(d.words) }
         // at most 32 rules, the most checked first; a flag count never above its check count
         let rules = d.ruleChecks.filter { (e: (key: String, value: Int)) -> Bool in e.value > 0 && Self.ruleKey(e.key) }
@@ -1098,9 +1117,19 @@ final class AnalyticsStore: Sendable {
                 let before = Set(s.hostsSealed?[d.day] ?? [])
                 let routesBefore = Set(s.apiRoutesSealed?[d.day] ?? [])
                 let readyBefore = s.readySealed?.contains(d.day) ?? false
-                let p = payload(d, reportID: id, sealedBefore: before, apiRoutesBefore: routesBefore, readyBefore: readyBefore,
-                                apiOrder: d.apiOrder ?? s.apiPairs?[d.day] ?? [])
-                guard let body = try? JSONSerialization.data(withJSONObject: p, options: [.sortedKeys]) else { continue }
+                let order = d.apiOrder ?? s.apiPairs?[d.day] ?? []
+                var p = payload(d, reportID: id, sealedBefore: before, apiRoutesBefore: routesBefore, readyBefore: readyBefore, apiOrder: order)
+                guard var body = try? JSONSerialization.data(withJSONObject: p, options: [.sortedKeys]) else { continue }
+                // SDK 4.1.0 (22.7.3 item 3): a body over 65,536 bytes drops more of the smallest ayah counts until it
+                // fits (an entry is at least 8 bytes, `"1:1":1,`)
+                let limit = bodyLimit.withLock { $0 }
+                while body.count > limit, let c = p["ayah_counts"] as? [String: Int], !c.isEmpty {
+                    let keep = max(0, c.count - max(1, (body.count - limit + 7) / 8))
+                    p = payload(d, reportID: id, sealedBefore: before, apiRoutesBefore: routesBefore, readyBefore: readyBefore, apiOrder: order,
+                                ayahKeep: keep)
+                    guard let smaller = try? JSONSerialization.data(withJSONObject: p, options: [.sortedKeys]) else { break }
+                    body = smaller
+                }
                 s.seq += 1
                 s.sealed.append(Sealed(reportID: id, day: d.day, seq: s.seq, body: body))
                 Self.noteSealed(&s, day: d.day, hosts: Self.hostsIn(p))
@@ -1268,6 +1297,7 @@ extension AnalyticsStore.Day {
         launches = try c.decodeIfPresent(Int.self, forKey: .launches) ?? 0
         ayahs = try c.decodeIfPresent(Int.self, forKey: .ayahs) ?? 0
         surahAyahs = try c.decodeIfPresent([String: Int].self, forKey: .surahAyahs) ?? [:]
+        ayahCounts = try? c.decodeIfPresent([String: Int].self, forKey: .ayahCounts)
         words = try c.decodeIfPresent(Int.self, forKey: .words) ?? 0
         ruleChecks = try c.decodeIfPresent([String: Int].self, forKey: .ruleChecks) ?? [:]
         ruleFlags = try c.decodeIfPresent([String: Int].self, forKey: .ruleFlags) ?? [:]

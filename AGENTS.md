@@ -65,17 +65,17 @@ Copy the setup prompt from [sdk.quranlab.ai](https://sdk.quranlab.ai) and paste 
 - **Coming from 3.x:** [docs/migrating-to-4.md](docs/migrating-to-4.md) says what changes. SDK 3.x stops receiving
   the V4 model on 15 January 2027, 00:00 UTC, and model versions from V4.1 on are published only encrypted, for SDK 4.0.
 - **Platforms:** iOS 15 and macOS 12 on Apple silicon (arm64 devices, the arm64 Simulator, arm64 Macs).
-- **Status:** 4.0.5. Each release is compiled and its tests run on a Mac with Xcode
+- **Status:** 4.1.0, not released yet. Each release is compiled and its tests run on a Mac with Xcode
   (docs/mac-checklist-4.0.md). It carries every fix of 3.1.5, the download work
   included. If Quran Lab's main servers can't be reached, the SDK uses backup servers automatically.
 
 ## Install
 
-In Xcode: **File > Add Package Dependencies**, enter `https://github.com/Quran-Lab/tajweedformer-apple` and choose version 4.0.5. In a `Package.swift`:
+In Xcode: **File > Add Package Dependencies**, enter `https://github.com/Quran-Lab/tajweedformer-apple` and choose version 4.1.0. In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Quran-Lab/tajweedformer-apple", from: "4.0.5"),
+    .package(url: "https://github.com/Quran-Lab/tajweedformer-apple", from: "4.1.0"),
 ],
 // and in your target's dependencies:
 .product(name: "TajweedFormer", package: "tajweedformer-apple"),
@@ -194,6 +194,17 @@ Two files of the model are data for an app's own judge. The SDK hands them over 
   table gives nil. The SDK never aligns it with a take. SDK 4.0: the table is encrypted and only the Core reads it,
   at the first `units(surah:ayah:)` after the model opened; that call needs the lease, as opening the model does
   (`needs_connection` otherwise, and the next call tries again).
+- **The whole reference data** (4.1.0): `model.reference?.words(surah:ayah:)` gives each word of an ayah, in order:
+  its units, what the reference expects at each unit (`TajweedReferenceUnitFlags`: shadda, qalqalah, ghunna,
+  tafkheem, each class the index of the head of the same name), its madd entries (`TajweedReferenceMadd`: the class,
+  the counts the rules allow and the counts a judge accepts, the canonical count) and every legal form of the word at
+  waqf and in wasl (`TajweedReferenceForm`, with the khilaf reading it belongs to, one of `names()`).
+  `crossAyah(surah:ayah:)` gives the forms read in wasl across the ayah's two boundaries. They come from a public
+  reference file of about 1 MB that `fetch()` downloads once; it is kept on the device for every model and kept
+  when models are removed, and it is read with no lease and no network. The first call reads a few megabytes: call it
+  off the main thread. `units(surah:ayah:)` is unchanged, and reads that file when the build's own table is not on the
+  device. The records come from quran-g2p and quran-tajweed-phonetics, whose dataset gives each ruling's sources. The
+  SDK never judges, aligns or compares anything with them: they are data for the app's own judge.
 
 `model.tokens` is the vocabulary (38 tokens: names, ids, the blank and the word bar), and `model.sampleClips` are
 short recitations of the model's self-test set, to run the whole path without a microphone.
@@ -317,16 +328,19 @@ failures, the time to the first answer and the speed, in buckets), never audio, 
 deltas during the day, each with a random `report_id` so a retry is counted once.
 
 The SDK keeps anonymous daily totals for your statistics at sdk.quranlab.ai: sessions and takes, seconds of audio and
-of recitation, the ayat recited per surah and per juz, the hour of the day in the learner's own time, how long takes
-and sessions are, how many installs were active and came back, and how the model ran on the device. It works out which
-ayat a take recited by itself; `reportRecited` is used only where it could not tell. Nothing is kept per learner: no
-audio, no text, no ayah numbers, no identifier, no location beyond the country the request came from. The device keeps
+of recitation, the ayat recited per surah and per juz, how many takes held each ayah (from 4.1.0: per app and UTC
+day, the counts of the takes the SDK measured, never of `reportRecited`), the hour of the day in the learner's own
+time, how long takes and sessions are, how many installs were active and came back, and how the model ran on the
+device. A take is counted once: with the app's `reportRecited` when it comes during the take, within 30 seconds after
+it or before the next take starts; otherwise the SDK works out which ayat the take recited by itself.
+Nothing is kept per learner: no audio, no text, no order of the ayat, no identifier of a user or a device, no location
+beyond the country the request came from. The device keeps
 its own list of the days it was used, to work out those totals, and that list never leaves the device.
 
 Two calls add what only the app knows, for its own page on sdk.quranlab.ai:
 
-- The SDK counts the ayat of each take by itself; where it could not tell, it uses what the app reported for that
-  take, and a take is never counted twice. `try session.reportRecited(surah:ayahFrom:ayahTo:outcome:perAyah:)`: where
+- A take is counted once: with what the app reported for it, when the report comes during the take, within 30
+  seconds after it or before the next take starts; otherwise the SDK counts the ayat of the take by itself. `try session.reportRecited(surah:ayahFrom:ayahTo:outcome:perAyah:)`: where
   the learner recited in this take and, optionally, whether your own judge found it correct (`.correct`, or
   `.incorrect(mistakes:rules:)`). These numbers are your app's judgement: the SDK does not judge a recitation.
 - `try client.analytics.reportChecks(rule:checked:flagged:)`: how often the app's own judge checked a rule and how

@@ -10,7 +10,7 @@ import XCTest
 /// server, so they run one layer down, on the same code: `ModelInstaller` with `CDNFileSource` and `HTTPClient`. The
 /// file is a CDN form (`qle1`, random bytes standing for ciphertext); the Core's install is a stand-in that checks the
 /// CDN form it is handed and writes a device form of the right size. The whole path through a real lease, a real Core
-/// and a real network is Stage B's staging run.
+/// and a real network is tested on a device.
 /// - a range is written to disk as it arrives, so a connection that ends keeps what it delivered;
 /// - a range that fails for the network's sake is taken up again, at most five times per file in one call, after
 ///   pauses; a refusal is never retried; a cancelled call ends a pause at once;

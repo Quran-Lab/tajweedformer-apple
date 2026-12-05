@@ -3,7 +3,7 @@ import XCTest
 @testable import TajweedFormer
 
 /// SDK 4.0.5, contract section 38 on Apple's code: what a download continued from (38.8), counted with the download and
-/// sent behind `AnalyticsStore.sendsContinuity` (on: qlab-api takes it), the models folder kept out of backups (38.3 item 3),
+/// sent behind `AnalyticsStore.sendsContinuity` (on: the server takes it), the models folder kept out of backups (38.3 item 3),
 /// and the hand-over's limits (38.4: pieces of 64 MiB, the 2 s probe). The rules themselves replay the vectors in
 /// ContinuityVectorTests; the hand-over in pieces is in BackgroundDownloadTests.
 final class ContinuityTests: XCTestCase {
@@ -40,10 +40,10 @@ final class ContinuityTests: XCTestCase {
         AnalyticsStore(storage: CloudFixtures.storage(), enabled: true, context: HostsSendVectorTests.context)
     }
 
-    /// 38.8, 38.9: the fields are counted with the download and sent (qlab-api takes them since 2026-11-23 15:27Z), as
-    /// the server checks them, each left out when 0; with the switch off they are counted and left out of what is sent.
+    /// 38.8, 38.9: the fields are counted with the download and sent (the server takes them), as the server checks
+    /// them, each left out when 0; with the switch off they are counted and left out of what is sent.
     func testTheFieldsAreCountedAndHeldUntilTheServerTakesThem() throws {
-        XCTAssertTrue(AnalyticsStore.sendsContinuity.withLock { $0 }, "on: qlab-api takes them")
+        XCTAssertTrue(AnalyticsStore.sendsContinuity.withLock { $0 }, "on: the server takes them")
         AnalyticsStore.sendsContinuity.withLock { $0 = false }
         let s = store()
         var r = InstallReport()

@@ -23,8 +23,8 @@ enum Vocabularies {
     }
 }
 
-/// The accelerator calls of the Core (R2, quranlab-core 9300013; qlcore.h API 1, additions only), found by name at
-/// run time (`dlsym`) as hardening.md section 10 asks of the Apple wrapper: a Core without them runs the CPU engine
+/// The accelerator calls of the Core (R2; qlcore.h API 1, additions only), found by name at
+/// run time (`dlsym`) as the Core's hardening rules ask of the Apple wrapper: a Core without them runs the CPU engine
 /// only, and nothing else changes. Each signature is qlcore.h's.
 enum CoreOptional {
     /// `int qlc_accel_prepare(qlc_model *m, const char *kind, const char *dispatch_dir, char *backend, size_t cap)`:
@@ -84,8 +84,8 @@ enum AcceleratorGate {
 
     /// The `dispatch_dir` of `qlc_accel_prepare`: where the Core writes the compiled package for the load when the build
     /// ships no specification (a fresh `<random>.mlmodelc` it deletes before the call returns). A folder of its own for
-    /// each prepare (SDK 4.0.5), `core/dispatch/<uuid>`, in the app's container with complete file protection, excluded
-    /// from backup; what earlier prepares or processes left in `core/dispatch` goes first, except the folders of
+    /// each prepare (SDK 4.0.5), `core/dispatch/<uuid>`, in the app's container with the protection class of
+    /// `dispatchAttributes` (SDK 4.1.0), excluded from backup; what earlier prepares or processes left in `core/dispatch` goes first, except the folders of
     /// prepares in flight in this process. The caller gives it back with `release(_:)` when the prepare returns. Core ML
     /// keeps its own device-specialised cache in Caches (`com.apple.e5rt.e5bundlecache`), which neither the Core nor the
     /// SDK controls.
@@ -93,14 +93,13 @@ enum AcceleratorGate {
     /// Until 4.0.4 every prepare used `core/dispatch` itself and emptied it first and after, and every start of a
     /// protected runtime (every Client made) emptied it too: a second Client made, or a second prepare begun, while a
     /// prepare loaded its package deleted that package under Core ML, and the prepare failed (`accel_program`, counted
-    /// against the build). Apple 4.0.2 shows the pattern without proving it (the Core keeps no reason): 60 of the 63
-    /// accel_program failures of 4.0.x in the 7 days to 2026-11-25 came from one app on 11-24 and 11-25, the same app
-    /// and days as 22 of the 23 failures that met a second model open on the Core (a second Client).
+    /// against the build). The accel_program failures of 4.0.x fit the pattern without proving it (the Core keeps no
+    /// reason): nearly all of them came with a second model open on the Core (a second Client).
     static func dispatchFolder(storage: URL) -> URL {
         let root = storage.appendingPathComponent("core/dispatch", isDirectory: true)
         clear(root)
         let fm = FileManager.default
-        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+        let protection = dispatchAttributes
         try? fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: protection)
         var v = URLResourceValues()
         v.isExcludedFromBackup = true
@@ -110,6 +109,19 @@ enum AcceleratorGate {
         try? fm.createDirectory(at: u, withIntermediateDirectories: true, attributes: protection)
         inFlight.withLock { _ = $0.insert(u.standardizedFileURL.path) }
         return u
+    }
+
+    /// SDK 4.1.0: the protection class the dispatch folders are made with. On iOS `completeUntilFirstUserAuthentication`,
+    /// the class of the SDK's other files (`StorageProtection`) and the one the Core gives the short-lived compiled
+    /// package (a device locked during the compile ended the app with SIGBUS in Core ML's
+    /// mapped reads of a package written `complete`). On macOS none: macOS refuses a protection class on an ordinary
+    /// volume, so a folder asked with one was not made there. Until 4.0.5 both were asked with `complete`.
+    static var dispatchAttributes: [FileAttributeKey: Any] {
+        #if os(iOS)
+        return [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        #else
+        return [:]
+        #endif
     }
 
     /// The end of the prepare that `dispatchFolder` gave `folder` to: the folder and anything left in it go.

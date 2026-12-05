@@ -3,7 +3,7 @@ import Foundation
 /// Where the SDK's servers are and what it trusts. The defaults are production; tests and the
 /// local stack point them elsewhere.
 struct CloudOptions: Sendable {
-    /// qlab-api: the `api` role's first host, which every request of the API is made on (SDK 4.0.1: the request then
+    /// The API: the `api` role's first host, which every request of the API is made on (SDK 4.0.1: the request then
     /// goes through the role's hosts, `EndpointSet`).
     var apiURL: URL
     /// Where model manifests are read when no lease of the build names its folder yet. Nil, the default:
@@ -200,7 +200,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
-/// A thin JSON client for qlab-api and qlab-cdn.
+/// A thin JSON client for Quran Lab's API and CDN.
 struct HTTPClient: Sendable {
     let session: URLSession
     /// The roles' hosts and their sticky hosts (SDK 4.0.1, section 28): a request made on a role's host goes through
@@ -485,7 +485,7 @@ struct HTTPClient: Sendable {
         guard let sent = probe.sent, let host = request.url?.host, let to = modelHosts.withLock({ $0 }) else { return }
         let ttfb = probe.answered.map { Int(($0.timeIntervalSince(sent) * 1000).rounded()) }
         let body = probe.answered.map { (probe.ended ?? Date()).timeIntervalSince($0) } ?? 0
-        // contract ec46782: a cancel (the call's, the app's leaving) is never unreachable
+        // a cancel (the call's, the app's leaving) is never unreachable
         let cancelled = probe.cancelled || Task.isCancelled
         var s = ModelHostSample(host: host, ttfbMs: ttfb, bytes: probe.written, bodySeconds: max(0, body),
                                 unreachable: !cancelled && (failure.map(Self.unreachable) ?? false), lastByte: lastByte && failure == nil)
@@ -498,7 +498,7 @@ struct HTTPClient: Sendable {
         to(s)
     }
 
-    /// Whether a model request that failed with `e` ended unreachable (28.3 item 3; 34.6 as contract ec46782 reads it):
+    /// Whether a model request that failed with `e` ended unreachable (28.3 item 3; 34.6):
     /// no answer, a cut or stalled body, a 5xx, a redirect, an answer that said success and was not the file, a 4xx that
     /// is not the API's. A refusal and a 429 are answers, and a write that failed on the device is the device's.
     static func unreachable(_ e: CloudError) -> Bool {
@@ -516,7 +516,7 @@ struct HTTPClient: Sendable {
         let fm = FileManager.default
         let watch = NoRedirect()
         // 28.11 item 2 (SDK 4.0.2): a model file's request waits for a Retry-After of the model hosts as every route's does
-        //
+        // (per file path and host on the models role)
         let origin = request.url.flatMap { Endpoints.origin(of: $0) }
         let route = request.url.map { RetryAfterHolds.route(of: $0, role: .models) } ?? "models:"
         if let endpoints, let origin, let h = endpoints.holds.hold(route, host: origin, now: endpoints.clock()) {
@@ -835,7 +835,7 @@ struct HTTPClient: Sendable {
 
     /// The `reason` of a refusal's body: the check that refused, when the server names one (absent or null: none).
     /// A `403 lease_integrity_failed` (18.4.10) names its check as `why` and `check`: the reason is then
-    /// `ErrorCause.integrityCode` of them (ERRORS_40 24.3, contract 69326fb), never a stop reason.
+    /// `ErrorCause.integrityCode` of them (ERRORS_40 24.3), never a stop reason.
     static func reason(_ o: [String: Any]?) -> String? {
         if o?["error"] as? String == "lease_integrity_failed", let why = o?["why"] as? String, !why.isEmpty {
             return ErrorCause.integrityCode(why: why, check: o?["check"] as? String)

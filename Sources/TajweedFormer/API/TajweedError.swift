@@ -254,7 +254,7 @@ extension TajweedError {
                 // a model request over Quran Lab's daily limit: the download stopped, try later; never a refusal
                 return (.downloadFailed, ["detail": "Quran Lab's daily limit for model downloads is reached; try again later"], nil)
             } else if code == "lease_integrity_failed" {
-                // ERRORS_40 24.3 (69326fb): the developer's message names the check the server named (the reason of
+                // ERRORS_40 24.3: the developer's message names the check the server named (the reason of
                 // the refusal, `verdict:boot`); the app's code stays server_rejected
                 return (.serverRejected, ["detail": reason.map { "\(code) (\($0))" } ?? code, "origin": app], code)
             } else if status == 401 && code == "invalid_token" {

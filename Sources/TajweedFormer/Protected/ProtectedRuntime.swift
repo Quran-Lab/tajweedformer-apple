@@ -109,6 +109,41 @@ struct LeaseRecord: Codable, Sendable, Equatable {
     var issuedAt: Int64? = nil
 }
 
+/// SDK 4.1.0: a lease the Core accepted, with its bytes as the lease answer carried them (base64url: wrapped for this
+/// install's key, opaque to the SDK), so it can be put back with no request (`ProtectedRuntime.restoreCachedLease`).
+struct CachedLease: Codable, Sendable, Equatable {
+    var record: LeaseRecord
+    var lease: String
+    /// SDK 4.1.0: the signed manifest it was accepted for (base64), so the lease of the build
+    /// in use is put back at the next start after a death in a window with no folder read.
+    var manifest: String? = nil
+    /// SDK 4.1.0: the install key it is wrapped for (its hash): a lease kept under another key (a
+    /// certificate renewed with a new key, an upgrade's) is none of this install's.
+    var install: String? = nil
+}
+
+/// SDK 4.1.0: a window that leases another build than the one in use, persisted before its first
+/// request and removed at its end, so a process that dies in it puts the lease of the build in use back at its next start,
+/// before any open.
+struct LeaseWindowMark: Codable, Sendable, Equatable {
+    /// The build in use, whose kept lease goes back.
+    var home: String
+    /// The build the window leases.
+    var build: String
+}
+
+/// SDK 4.1.0: what a window did to the Core's lease: whether the Core accepted the lease of the build it
+/// leases (only then does the lease of the build in use go back), and whether a stop was verified in it (then nothing
+/// goes back).
+final class WindowLease: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _accepted = false
+    var accepted: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _accepted }
+        set { lock.lock(); _accepted = newValue; lock.unlock() }
+    }
+}
+
 /// SDK 4.0.2: one Core per storage folder and install key in the process. A Client that is closed may still hold its
 /// Core (a lease attempt on its way, a Model the app keeps open); a new Client on the same folder takes that Core
 /// instead of making a second one, so every save of the Core's state comes from one Core, in order, and its counter is
@@ -142,8 +177,8 @@ enum LiveCores {
 
 /// SDK 4.0.2: the stops of a storage folder in the process: a verified stop of the lease route and a refusal that stops
 /// the model (`ModelGate.note`) each count one. A lease request records the count when it goes out, and its answer is
-/// handed to the Core only while the count is the same (the Core takes a verified lease even after a stop, quranlab-core
-/// core.c:357, so an answer to a request sent before the stop would switch the model back on). Android: Lease.kt:832.
+/// handed to the Core only while the count is the same (the Core takes a verified lease even after a stop,
+/// so an answer to a request sent before the stop would switch the model back on). Android: Lease.kt:832.
 enum LeaseStops {
     private static let counts = Locked<[String: Int]>([:])
     static func current(_ storage: URL) -> Int { counts.withLock { $0[storage.standardizedFileURL.path] ?? 0 } }
@@ -307,6 +342,24 @@ final class ProtectedRuntime: @unchecked Sendable {
     private let hostBox = Locked<CoreHost?>(nil)
     private let certFile: JSONFile<StoredCertificate>
     private let leaseFile: JSONFile<LeaseRecord>
+    /// SDK 4.1.0: the lease the Core accepted last for each of the builds leased last (`cloud/lease-builds.json`, three at
+    /// most), with its bytes, so the Core gets a build's lease back with no request (`restoreCachedLease`).
+    private let leaseCacheFile: JSONFile<[String: CachedLease]>
+    /// SDK 4.1.0: the window under way (`cloud/lease-window.json`).
+    private let windowFile: JSONFile<LeaseWindowMark>
+    /// SDK 4.1.0: a new build's own row of failed lease attempts (18.4.7.3's times), by build, kept
+    /// across restarts in `cloud/lease-retry-new.json`: never the build in use's row.
+    private let newRetryFile: JSONFile<[String: LeaseRetry]>
+    /// SDK 4.1.0: when the Core last accepted a lease asked of the server, by build (wall clock,
+    /// unix seconds), in memory and in `cloud/lease-floor.json`: a write that fails never lifts it, and a value read back
+    /// never lowers the one in memory.
+    private let floor = Locked<[String: Int64]>([:])
+    private let floorFile: JSONFile<[String: Int64]>
+    /// SDK 4.1.0: when a lease was last asked of the server for a re-lease at an open, by build
+    /// (`cloud/re-lease.json`): at most once per build per 30 minutes.
+    private let reLeaseFile: JSONFile<[String: Int64]>
+    /// SDK 4.1.0: the start's put-back after a death in a window (44.5 item 2) is done once per runtime.
+    private let windowChecked = Locked(false)
     /// SDK 4.0.5 (24.14 item 4): the last lease refused for attestation.
     private let attestRefusalFile: JSONFile<AttestationRefusal>
     /// The row of failed lease attempts and its next attempt (18.4.7.3), kept across restarts in `cloud/lease-retry.json`.
@@ -324,9 +377,9 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// 40.2 item 10: set for the lease attempt of an upgrade (its certificate, key and Core in place of the install's).
     @TaskLocal static var upgrading: UpgradeTarget?
     /// 40.2 item 4: the background attestation (and the lease after it), one at a time.
-    private let attesting = Locked<Task<Void, Never>?>(nil)
+    let attesting = Locked<Task<Void, Never>?>(nil)
     /// 40.2 item 4: when the network last came back and was a try (at most one a minute).
-    private let lastNetworkTry = Locked<Date?>(nil)
+    let lastNetworkTry = Locked<Date?>(nil)
     private let flight = LeaseFlight()
     /// The model this runtime opened or shares, and the build folder it came from: its hold on it. SDK 4.0.3: which model
     /// the Core has open is the Core's (`CoreHost.openSlot`), the same for every runtime of the Core.
@@ -348,7 +401,7 @@ final class ProtectedRuntime: @unchecked Sendable {
     private let lastFolder = Locked<ModelFolder?>(nil)
     /// SDK 4.0.5 (40.2 item 4): the manifest the last lease was asked for (a first install has no folder in use yet),
     /// for the background attestation and lease when the network comes back.
-    private let lastManifest = Locked<ModelManifest?>(nil)
+    let lastManifest = Locked<ModelManifest?>(nil)
     /// Told every verified stop (the Client's model gate), every lease outcome (analytics) and every issue to report.
     var onStop: @Sendable (RecognizerError) -> Void = { _ in }
     var onLease: @Sendable (LeaseOutcome) -> Void = { _ in }
@@ -376,6 +429,9 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// SDK's analytics had not counted yet (`pendingTakes`).
     var onRecovered: @Sendable (_ take: UInt64, _ range: CoreRecited?) -> Void = { _, _ in }
     var pendingTakes: @Sendable () -> [UInt64] = { [] }
+    /// SDK 4.1.0 (22.8 item 4): the SDK's own blank takes (persisted before they go into the Core), and one to persist.
+    var blankTakes: @Sendable () -> Set<UInt64> = { [] }
+    var onBlank: @Sendable (_ take: UInt64) -> Void = { _ in }
     /// The Cores whose recited index is loaded.
     private let recitedHosts = Locked<[ObjectIdentifier]>([])
     /// 18.4.7.1: the attempts of this process (how many run, how the last one without a lease ended).
@@ -404,10 +460,15 @@ final class ProtectedRuntime: @unchecked Sendable {
         retryFile = rf
         retry = Locked((rf.read().takingUnreadableAsMissing ?? LeaseRetry()).readBack(now: clocks.wallMs() / 1000))
         leaseFile = JSONFile(url: storage.appendingPathComponent("cloud/lease.json"))
+        leaseCacheFile = JSONFile(url: storage.appendingPathComponent("cloud/lease-builds.json"))
+        windowFile = JSONFile(url: storage.appendingPathComponent("cloud/lease-window.json"))
+        newRetryFile = JSONFile(url: storage.appendingPathComponent("cloud/lease-retry-new.json"))
+        floorFile = JSONFile(url: storage.appendingPathComponent("cloud/lease-floor.json"))
+        reLeaseFile = JSONFile(url: storage.appendingPathComponent("cloud/re-lease.json"))
         // a compiled accelerator program that a process left in the dispatch folder when it ended during a prepare
         // (the Core deletes it before the call returns, the SDK after it; a process that ends first leaves it): it
-        // goes at the start, before anything else (Stage B, the iPhone: a launch that ended 1 s after it began loading
-        // the promoted build left the program there)
+        // goes at the start, before anything else (on an iPhone, a launch that ended 1 s after it began loading the
+        // promoted build left the program there)
         AcceleratorGate.clearDispatch(storage: storage)
         // SDK 4.0.5 (ATTEST_40.md 40.2 item 4, 40.4 item 1): the network coming back is a try of an owed attestation and
         // of a renewal that is due
@@ -427,10 +488,30 @@ final class ProtectedRuntime: @unchecked Sendable {
                 try CoreHost(platform: platform)
             }
             hostBox.withLock { $0 = h }
+            // SDK 4.1.0: a window a process died in puts the lease of the build in use back now,
+            // before any open
+            if !windowChecked.withLock({ (c: inout Bool) -> Bool in defer { c = true }; return c }) { putBackAfterDeath(h) }
             return h
         } catch {
             throw error.recognizerError
         }
+    }
+
+    /// SDK 4.1.0: at a start, a window that a process died in (its mark still there, and no window
+    /// of this process under way): when the Core holds another build's lease, the kept lease of the build in use goes
+    /// back with `qlc_lease_accept` and no network (its bytes, its manifest, its build); then the mark goes. Nothing after
+    /// a verified stop.
+    private func putBackAfterDeath(_ h: CoreHost) {
+        guard let mark = windowFile.read().takingUnreadableAsMissing, !LeaseWindows.active(storage) else { return }
+        defer { windowFile.delete() }
+        guard leaseRecord?.build != mark.home, !h.tick().stopped,
+              let kept = keptLease(of: mark.home), let bytes = Data(base64URL: kept.lease),
+              let raw = kept.manifest.flatMap({ Data(base64URL: $0) }) else { return }
+        let lock = FolderLocks.lock(storage)
+        lock.lock()
+        let accepted = (try? h.leaseAccept(bytes, manifest: raw, build: mark.home)) != nil
+        lock.unlock()
+        if accepted { storeLease(kept.record, endsRow: false) }
     }
 
     /// The Core this runtime uses, else the live one of its folder and install key (`LiveCores`); never makes one.
@@ -508,24 +589,51 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// A valid lease for the build of `manifest`: the one the Core holds, else a new one from the server. The
     /// answer's `base` names where the build's ciphertext is.
     func ensureLease(_ m: ModelManifest) async throws(RecognizerError) -> LeaseRecord {
+        // 44.3, 44.7: an open of a build ends a window of another build first, between its files, its
+        // lease put back with no hold; the window never takes the Core's lease again after that
+        await endWindows(for: m)
         #if DEBUG
-        // tests only (StagingHooks.core): the lease answer of a stand-in for the Core
+        // tests only (StagingHooks.core): the lease answer of a stand-in for the Core, which the stand-in takes as accepted
         if let standIn = StagingHooks.core.withLock({ $0 }) {
-            do { return try await standIn.lease(m) } catch { throw (error as? RecognizerError) ?? .offline("needs_connection: \(error)") }
+            do {
+                let r = try await standIn.lease(m)
+                Self.window?.accepted = true
+                StagingHooks.standInLeased.withLock { _ = $0.insert(m.build) }
+                StagingHooks.standInRefused.withLock { _ = $0.remove(m.build) }
+                return r
+            } catch {
+                // the build in use's last attempt failed (a new build's never counts for it, 44.6 item 6)
+                if Self.newBuild == nil { StagingHooks.standInRefused.withLock { _ = $0.insert(m.build) } }
+                throw (error as? RecognizerError) ?? .offline("needs_connection: \(error)")
+            }
         }
         #endif
         guard m.encryption != nil else { throw .modelIncompatible("\(m.modelID) \(m.version) is not a protected build; SDK 4.0 runs protected builds only") }
-        lastManifest.withLock { $0 = m }
+        // a window's lease never becomes the build the background's attestation and renewal follow
+        if !Self.inLeaseWindow { lastManifest.withLock { $0 = m } }
         if let h = try self.host() {
             let s = h.tick()
             if s.valid, let r = leaseRecord, r.build == m.build {
-                if s.refreshDue || renewDue(s) { refreshInBackground(m, now: s.now) }
+                // never from a window (a detached renewal drops the window's marks and runs as the
+                // build in use's)
+                if !Self.inLeaseWindow, s.refreshDue || renewDue(s) { refreshInBackground(m, now: s.now) }
                 return r
             }
             // 18.4.7.1: this build's lease has expired: an attempt first, then the Core's grace decides
             if s.hasLease, !s.stopped, let r = leaseRecord, r.build == m.build {
                 return try await pastExp(m, host: h, record: r)
             }
+        }
+        // SDK 4.1.0: the lease the Core accepted last for this build, put back with no request while it is valid (the
+        // Core held another build's lease meanwhile: an update's, or a window a process ended in)
+        if restoreCachedLease(m), let r = leaseRecord, r.build == m.build {
+            if let h = try? self.host() {
+                let s = h.tick()
+                // never from a window (a detached renewal drops the window's marks and runs as the
+                // build in use's)
+                if !Self.inLeaseWindow, s.refreshDue || renewDue(s) { refreshInBackground(m, now: s.now) }
+            }
+            return r
         }
         // SDK 4.0.5 (ERRORS_40 24.14 item 4): an app call within 10 minutes of a refusal for attestation gets the same
         // error, with the same cause, without a request; an app of another version or build asks at once. The
@@ -534,9 +642,90 @@ final class ProtectedRuntime: @unchecked Sendable {
             lastFailure.withLock { $0 = CausedFailure(error: r.error, cause: r.cause) }
             throw r.error
         }
+        // 44.6 item 5: within 30 minutes of a good lease of a window's new build none is asked again
+        // (its lease went back for the build in use's, and its kept copy is not there to be put back): not now
+        if let n = Self.newBuild, n == m.build, let at = floorAt(m.build) {
+            let now = clocks.wallMs() / 1000
+            if now >= at, now - at < UpdateOutcomes.leaseFloorSeconds {
+                throw .offline("needs_connection: the new build had a good lease less than 30 minutes ago (44.6 item 5)")
+            }
+        }
+        // 44.7 item 3: on the app's path, with the Core holding another build's lease, the attempt is waited for its own
+        // 10 s (18.4.7.1), whatever the call's waits took; it goes on after that, and the call is needs_connection. A first
+        // lease (none held at all) is waited for as before
+        if Self.appDeadline != nil, let h = try? self.host(), h.tick().hasLease, leaseRecord?.build != m.build {
+            return try await attemptOnAppPath(m)
+        }
         return try await flight.run(m.build) { () async throws(RecognizerError) -> LeaseRecord in
             try await self.fetchLease(m)
         }
+    }
+
+    /// An app call's lease attempt, waited for its own 10 s (18.4.7.1): past that the call is needs_connection and the
+    /// attempt goes on as one that outlived its call (`AttemptCall`): with another build open or held in the Core it is
+    /// kept, never accepted, and never told to the Core.
+    private func attemptOnAppPath(_ m: ModelManifest) async throws(RecognizerError) -> LeaseRecord {
+        let call = AttemptCall()
+        let attempt = Task { () -> Result<LeaseRecord, RecognizerError> in
+            await Self.$appDeadline.withValue(nil) { () async -> Result<LeaseRecord, RecognizerError> in
+                await Self.$attemptCall.withValue(call) { () async -> Result<LeaseRecord, RecognizerError> in
+                    do throws(RecognizerError) {
+                        return .success(try await self.flight.run(m.build) { () async throws(RecognizerError) -> LeaseRecord in
+                            try await self.fetchLease(m)
+                        })
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+            }
+        }
+        guard let r = await Self.wait(attempt, seconds: graceWait) else {
+            call.end()
+            throw .offline("needs_connection: Quran Lab did not answer the lease within \(Int(graceWait)) s")
+        }
+        return try r.get()
+    }
+
+    /// The app call a lease attempt was made for: ended once the call stopped waiting for it.
+    final class AttemptCall: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        var ended: Bool { lock.lock(); defer { lock.unlock() }; return done }
+        func end() { lock.lock(); done = true; lock.unlock() }
+    }
+    @TaskLocal static var attemptCall: AttemptCall?
+    /// The build a lease attempt is for, while it runs (its failure's row, `fail`).
+    @TaskLocal static var attemptBuild: String?
+
+    /// Whether the Core has another build than `m`'s open, or holds another build's lease it can open with.
+    func anotherBuildInCore(_ m: ModelManifest) -> Bool {
+        if let o = openManifest, o.build != m.build { return true }
+        guard let r = leaseRecord, r.build != m.build, let h = try? self.host() else { return false }
+        let s = h.tick()
+        return !s.stopped && (s.valid || h.leaseGrace().inGrace)
+    }
+
+    /// 44.7 item 3: the end of the app's call now under way (an open, a take's start): every wait of
+    /// it (a window's end, a window of another build at a lease request, a lease attempt) takes what is left of one 10 s.
+    @TaskLocal static var appDeadline: Date?
+
+    /// The seconds a wait of the app's call may take: `cap`, and no more than what is left of the call's 10 s.
+    static func appWait(_ cap: TimeInterval) -> TimeInterval {
+        guard let d = appDeadline else { return cap }
+        return max(0, min(cap, d.timeIntervalSinceNow))
+    }
+
+    /// `body` as the app's call: one deadline of `appWindowWait` for all its waits (an outer call's when there is one).
+    static func appCall<T: Sendable, E: Error>(_ body: () async throws(E) -> T) async throws(E) -> T {
+        let deadline = appDeadline ?? Date().addingTimeInterval(appWindowWait)
+        let r: Result<T, E> = await $appDeadline.withValue(deadline) { () async -> Result<T, E> in
+            do throws(E) {
+                return .success(try await body())
+            } catch {
+                return .failure(error)
+            }
+        }
+        return try r.get()
     }
 
     /// A model open past the lease's `exp` (18.4.7.1): an unreachable outcome of this process less than a minute old
@@ -556,15 +745,19 @@ final class ProtectedRuntime: @unchecked Sendable {
             if let r = inGrace(host, record) { return r }
             throw e
         }
+        // the attempt goes on past the call: none of the call's deadline in it
         let attempt = Task { () -> Result<LeaseRecord, RecognizerError> in
-            do throws(RecognizerError) {
-                return .success(try await self.flight.run(m.build) { () async throws(RecognizerError) -> LeaseRecord in
-                    try await self.fetchLease(m)
-                })
-            } catch {
-                return .failure(error)
+            await Self.$appDeadline.withValue(nil) { () async -> Result<LeaseRecord, RecognizerError> in
+                do throws(RecognizerError) {
+                    return .success(try await self.flight.run(m.build) { () async throws(RecognizerError) -> LeaseRecord in
+                        try await self.fetchLease(m)
+                    })
+                } catch {
+                    return .failure(error)
+                }
             }
         }
+        // 18.4.7.1: the attempt's own 10 s, whatever the call's waits took (44.7 item 3 bounds the waits, not the attempt)
         switch await Self.wait(attempt, seconds: graceWait) {
         case .some(.success(let r)):
             return r
@@ -608,10 +801,499 @@ final class ProtectedRuntime: @unchecked Sendable {
         }
     }
 
-    /// A new lease for the build now, whatever the Core holds (the background refresh; tests).
+    /// SDK 4.1.0: the SDK's own renewal of a build's lease: none is requested within 30 minutes of a
+    /// good lease of the build while the one held for it is valid (the Core's, else its kept lease accepted again); then
+    /// a new one (`renew`). The other requests come only when the lease held for the build is not valid (an open past its
+    /// end, a lease of another build in the Core and none kept), which the floor lets through.
+    func renewWithinFloor(_ m: ModelManifest) async throws(RecognizerError) -> LeaseRecord {
+        if let held = heldWithinFloor(m) { return held }
+        return try await renew(m)
+    }
+
+    /// A new lease for the build now, whatever the Core holds (tests; `renewWithinFloor`).
     func renew(_ m: ModelManifest) async throws(RecognizerError) -> LeaseRecord {
         try await flight.run(m.build) { () async throws(RecognizerError) -> LeaseRecord in try await self.fetchLease(m) }
     }
+
+    /// SDK 4.1.0: the lease of `m`'s build asked again, whatever `cloud/lease.json` says: the Core refused an open of
+    /// the build for the lease it holds, another build's (`CoreFailure.isOtherBuildsLease`; `ensureLease` returns at
+    /// once when the record names the build). When it waited for an update's window, the lease that window put back is
+    /// used if it is this build's and valid.
+    /// SDK 4.0.5 could fail here with `download_failed`, "the lease was refused by the Core (qlc_model_open,
+    /// detail 6)", on a device that moved to a new build: the update had leased the new build while the old one was
+    /// the app's model.
+    /// SDK 4.1.0: a lease asked of the server for it is asked at most once per build per 30 minutes
+    /// across opens (`cloud/re-lease.json`); within that time the open ends with the Core's refusal (`refusal`).
+    func leaseAgain(_ m: ModelManifest, refusal: RecognizerError? = nil) async throws(RecognizerError) -> LeaseRecord {
+        #if DEBUG
+        // tests only (StagingHooks.core): the lease answer of a stand-in for the Core
+        if let standIn = StagingHooks.core.withLock({ $0 }) {
+            do { return try await standIn.lease(m) } catch { throw (error as? RecognizerError) ?? .offline("needs_connection: \(error)") }
+        }
+        #endif
+        let waited = await LeaseWindows.of(storage).wait(otherThan: m.build, limit: Self.appWait(leaseWindowWait))
+        if waited, hasValidLease(build: m.build), let r = leaseRecord { return r }
+        // the lease the Core accepted last for this build, put back with no request while it is valid
+        if restoreCachedLease(m, force: true), let r = leaseRecord, r.build == m.build { return r }
+        // ERRORS_40 24.14 item 4 holds here as in `ensureLease`: within 10 minutes of a refusal for attestation the
+        // same error, with no request (else every refused open of a take would ask the server again)
+        if let r = attestRefusalFile.read().takingUnreadableAsMissing, r.holds(now: clocks.wallMs() / 1000, release: server?.appRelease ?? "") {
+            lastFailure.withLock { $0 = CausedFailure(error: r.error, cause: r.cause) }
+            throw r.error
+        }
+        let now = clocks.wallMs() / 1000
+        var asked = reLeaseFile.read().takingUnreadableAsMissing ?? [:]
+        if let at = asked[m.build], now >= at, now - at < UpdateOutcomes.reLeaseBoundSeconds {
+            throw refusal ?? CoreFailure(status: Int(QLC_E_LEASE), detail: Int(QLC_D_LEASE_KEY_ID), call: "qlc_model_open").recognizerError
+        }
+        asked = asked.filter { now >= $0.value && now - $0.value < UpdateOutcomes.reLeaseBoundSeconds }
+        asked[m.build] = now
+        reLeaseFile.write(asked)
+        // on the app's path the request is waited for its own 10 s (18.4.7.1), as every attempt of an app call
+        if Self.appDeadline != nil { return try await attemptOnAppPath(m) }
+        return try await renew(m)
+    }
+
+    /// SDK 4.1.0: the lease the Core accepted last for `m`'s build (`cloud/lease-builds.json`), put back with
+    /// `qlc_lease_accept` and no request while it is valid at the Core's clock: the Core keeps one lease and checks no
+    /// replay (`qlc_lease_accept`), so the build in use gets its lease back after an update's
+    /// window, and after a process ended in one, also with no network. Never after a verified stop. `force`: put back
+    /// whatever the record says (the Core refused an open of the build for another build's lease). True when the Core
+    /// holds the build's lease now.
+    @discardableResult
+    func restoreCachedLease(_ m: ModelManifest, force: Bool = false) -> Bool {
+        #if DEBUG
+        // tests only (StagingHooks.core): the stand-in's kept leases
+        if let standIn = StagingHooks.core.withLock({ $0 }) {
+            guard standIn.restore(m) else { return false }
+            Self.window?.accepted = true
+            return true
+        }
+        #endif
+        guard let raw = m.raw, let h = try? self.host() else { return false }
+        let s = h.tick()
+        if s.stopped { return false }
+        if !force, s.valid, leaseRecord?.build == m.build { return true }
+        // the Core judges it at its own clock (a Core with no lease yet may read another time than the lease's)
+        guard let kept = keptLease(of: m.build), let bytes = Data(base64URL: kept.lease) else { return false }
+        let lock = FolderLocks.lock(storage)
+        lock.lock()
+        let accepted = (try? h.leaseAccept(bytes, manifest: raw, build: m.build)) != nil
+        lock.unlock()
+        guard accepted else { return false }
+        // the window's lease went into the Core (44.5 item 4); a put-back is no lease answer and changes nothing in the
+        // row of failed attempts (44.5 item 2)
+        Self.window?.accepted = true
+        storeLease(kept.record, endsRow: false)
+        return true
+    }
+
+    /// SDK 4.1.0: whether the lease of `m`'s build is to be had with no request: the Core holds it valid,
+    /// or the SDK keeps one that is valid at the Core's clock.
+    func keptLeaseValid(_ m: ModelManifest) -> Bool {
+        #if DEBUG
+        // tests only (StagingHooks.core): the stand-in's kept leases
+        if let standIn = StagingHooks.core.withLock({ $0 }) { return standIn.kept(m) }
+        #endif
+        guard let h = try? self.host() else { return false }
+        let s = h.tick()
+        if s.stopped { return false }
+        if s.valid, leaseRecord?.build == m.build { return true }
+        guard let kept = keptLease(of: m.build) else { return false }
+        return kept.record.expiresAt > s.now
+    }
+
+    /// SDK 4.1.0: the lease of `m`'s build with no request (a trial at the app's open): the one the Core
+    /// holds when it is valid, else its kept lease accepted again. Not now otherwise.
+    func keptLease(_ m: ModelManifest) throws(RecognizerError) -> LeaseRecord {
+        #if DEBUG
+        // tests only (StagingHooks.core): the stand-in's kept leases
+        if let standIn = StagingHooks.core.withLock({ $0 }) {
+            guard standIn.restore(m) else { throw .offline("needs_connection: no lease of this build on the device") }
+            Self.window?.accepted = true
+            let now = Int64(Date().timeIntervalSince1970)
+            return LeaseRecord(build: m.build, base: nil, expiresAt: now + 86_400, refreshAfter: now + 3600)
+        }
+        #endif
+        if let r = leaseInForce(m) { return r }
+        guard restoreCachedLease(m, force: true), let r = leaseRecord, r.build == m.build else {
+            throw .offline("needs_connection: no lease of this build on the device")
+        }
+        return r
+    }
+
+    /// SDK 4.1.0: a failed build's kept lease goes (it is never the build in use's).
+    func forgetKeptLease(_ build: String) {
+        let lock = FolderLocks.lock(storage)
+        lock.lock()
+        defer { lock.unlock() }
+        guard var all = leaseCacheFile.read().takingUnreadableAsMissing, all[build] != nil else { return }
+        all[build] = nil
+        if all.isEmpty { leaseCacheFile.delete() } else { leaseCacheFile.write(all) }
+    }
+
+    /// SDK 4.1.0: the lease kept for `build` under this install's key; none under another key.
+    func keptLease(of build: String) -> CachedLease? {
+        guard let kept = leaseCacheFile.read().takingUnreadableAsMissing?[build], let key = keys.current(),
+              kept.install == key.installHash else { return nil }
+        return kept
+    }
+
+    /// SDK 4.1.0: a lease the Core accepted, kept with its bytes for `restoreCachedLease` (the three builds leased last),
+    /// under the install key it is wrapped for. A lease kept under another key goes, and the build in use's (the build
+    /// the refresh follows, a window's home) is never the one evicted.
+    func keepLease(_ rec: LeaseRecord, _ lease: Data, manifest: Data?) {
+        let lock = FolderLocks.lock(storage)
+        lock.lock()
+        defer { lock.unlock() }
+        let key = keys.current()?.installHash
+        // a file of kept leases that cannot be read now is never written over (the build in use's would be lost)
+        let read = leaseCacheFile.read()
+        if read.refusedNow { return }
+        var all = (read.takingUnreadableAsMissing ?? [:]).filter { $0.value.install == key }
+        all[rec.build] = CachedLease(record: rec, lease: lease.base64URL, manifest: manifest?.base64URL, install: key)
+        if all.count > 3 {
+            let keep = Set([rec.build, refreshFolder?.manifest.build, windowFile.read().takingUnreadableAsMissing?.home].compactMap { $0 })
+            let oldest = all.filter { !keep.contains($0.key) }.sorted { ($0.value.record.issuedAt ?? 0) < ($1.value.record.issuedAt ?? 0) }
+            for (k, _) in oldest.prefix(all.count - 3) { all[k] = nil }
+        }
+        leaseCacheFile.write(all)
+    }
+
+    /// SDK 4.1.0: set for the work `underLease` runs: its own lease requests never wait for its window.
+    @TaskLocal static var inLeaseWindow = false
+    /// SDK 4.1.0: how long a lease of another build waits for an update's window (`underLease`), seconds; tests shorten
+    /// it. A window holds two lease requests at most, the Core's installs and one trial open.
+    var leaseWindowWait: TimeInterval = 20
+
+    /// SDK 4.1.0: the signed manifest of the Core's open model (whichever runtime opened it); nil when none is open.
+    var openManifest: ModelManifest? {
+        #if DEBUG
+        // tests only (StagingHooks.core): the open model a stand-in for the Core says
+        if let standIn = StagingHooks.core.withLock({ $0 }) { return standIn.openManifest() }
+        #endif
+        return liveHost?.openSlot.withLock { (s: CoreHost.OpenSlot) -> ModelManifest? in s.model?.isOpen == true ? s.manifest : nil }
+    }
+
+    /// SDK 4.1.0: set for the work of a window that leases another build than the one in use: that
+    /// build's lease attempts are never told to the Core (`qlc_lease_attempt` marks the lease the Core holds, the build in
+    /// use's), never enter the build in use's row of failed attempts or its last failure, and wait in a row of their own.
+    @TaskLocal static var newBuild: String?
+    /// SDK 4.1.0: the window under way (`underLease`): told when the Core accepts a lease in it.
+    @TaskLocal static var window: WindowLease?
+
+    /// SDK 4.1.0: `body` while the Core holds the lease of `m`'s build, for an update's work that needs it (the Core's
+    /// installs of its files, its trial open). The Core holds one lease, and it refuses to open a build under another
+    /// build's lease (`QLC_D_LEASE_KEY_ID`), so:
+    /// - it starts between takes: a take on the open model of another build ends first (`awaitNoTake`, at most
+    ///   `takeWait`; nil: until it ends), waited for before the window is entered; a take that does not end in time, or
+    ///   a cancel, is not now (`sessionActive`, `cancelled`) and nothing is leased;
+    /// - while it runs no lease of another build is asked (`LeaseWindows`: `fetchLease` waits for its end, at most
+    ///   `leaseWindowWait`), and one window runs at a time, entered within `takeWait` and never after a cancel;
+    /// - `offline`: the build's lease only as the Core holds it or as it is kept, with no request;
+    /// - contract 44.5: the window is persisted before its first request (a death in it puts the lease of the build in use
+    ///   back at the next start), and on every way out the lease of the build in use (the open model's build when
+    ///   another, else `home`) goes back with no network (`putBack`), but only when the Core accepted a lease of `m`'s
+    ///   build in the window, never after a verified stop (an accept clears the lease's unreachable and refused marks, a
+    ///   reboot's refresh, and a stop). Not when `keepsLease` says the work's result keeps the lease (a build that becomes
+    ///   current now);
+    /// - contract 44.6 item 6: `m`'s lease attempts in it are the new build's (`newBuild`), never the build in use's.
+    /// To 4.0.5 an update leased its build at once and left that lease in force for the rest of its download, its
+    /// installs and after, while the app's model was another build. A put-back after a window whose lease was refused
+    /// would clear the build in use's grace marks in the Core.
+    func underLease<T: Sendable>(of m: ModelManifest, home: ModelManifest? = nil, takeWait: TimeInterval?, offline: Bool = false,
+                                 keepsLease: (T) -> Bool = { _ in false },
+                                 _ body: (LeaseRecord) async throws(RecognizerError) -> T) async throws(RecognizerError) -> T {
+        let window = LeaseWindows.of(storage)
+        var back = openManifest.flatMap { $0.build != m.build ? $0 : nil } ?? home.flatMap { $0.build != m.build ? $0 : nil }
+        // an attestation under way makes a new install key (the kept leases are bound to the key): no window beside it
+        if attesting.withLock({ $0 }) != nil { throw .offline("needs_connection: an attestation is under way") }
+        // contract 44.5 item 1 (1.23.3): a build in use that cannot be leased (its lease ended past any grace, its last
+        // attempt refused or failed) has nothing to keep or put back: the window runs with no model open, and is the only
+        // way the install gets a working model again. Its lease is never waited on
+        var unleasable = back.map { !keptLeaseUsable($0) && cannotBeLeased($0) } ?? false
+        // 44.5 item 1: no window without the build in use's kept lease, valid at the Core's clock for a while yet, to
+        // come back to. An install updated from 4.0.x keeps none until its next lease answer: its lease is asked first
+        // (never at the app's open, `offline`: not now there). Else the window would start anyway, and a put-back with
+        // nothing kept would make a request, or leave the other build's lease in the Core
+        if let back, !unleasable, offline, !keptLeaseUsable(back) {
+            throw .offline("needs_connection: no kept lease of the build in use to come back to")
+        }
+        if let open = openFolder, openManifest?.build != m.build, !(await awaitNoTake(in: open, limit: takeWait)) {
+            throw Task.isCancelled ? .cancelled : .sessionActive
+        }
+        // between takes: the build in use's lease asked now when it keeps none (its own lease, never another build's); a
+        // refusal or failure of it with its lease ended past any grace is the case above (1.23.3)
+        if let b = back, !unleasable, !keptLeaseUsable(b) {
+            do throws(RecognizerError) {
+                try await keepLeaseOf(b)
+            } catch {
+                guard cannotBeLeased(b) else { throw error }
+                unleasable = true
+            }
+        }
+        let unleasableHome = unleasable ? back : nil
+        // the build whose failures the row of the Core's lease holds now (handed over to it, never to another, below)
+        let rowOwner = leaseRecord?.build ?? back?.build
+        if unleasable {
+            guard openManifest == nil else { throw .sessionActive }
+            back = nil
+        }
+        guard await window.enter(m.build, limit: takeWait) else { throw Task.isCancelled ? .cancelled : .sessionActive }
+        // a take that began between the wait and the window: not now either, nothing leased
+        if let open = openFolder, openManifest?.build != m.build, !(await awaitNoTake(in: open, limit: 0)) {
+            await window.leave()
+            throw .sessionActive
+        }
+        LeaseWindows.began(storage)
+        if let back { windowFile.write(LeaseWindowMark(home: back.build, build: m.build)) }
+        let tracker = WindowLease()
+        let stopsBefore = LeaseStops.current(storage)
+        // the window's attempts are the new build's (its own row; never the build in use's row, last failure or Core
+        // count), also when the build in use cannot be leased (its row of failures stays, 1.23.3)
+        let newBuild = back == nil && !unleasable ? nil : m.build
+        let r = await Self.$inLeaseWindow.withValue(true) { () async -> Result<T, RecognizerError> in
+            await Self.$window.withValue(tracker) { () async -> Result<T, RecognizerError> in
+                await Self.$newBuild.withValue(newBuild) { () async -> Result<T, RecognizerError> in
+                    do throws(RecognizerError) {
+                        let lease = offline ? try self.keptLease(m) : try await self.ensureLease(m)
+                        return .success(try await body(lease))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+            }
+        }
+        if let back {
+            var keeps = false
+            if case .success(let v) = r { keeps = keepsLease(v) }
+            let stopped = LeaseStops.current(storage) != stopsBefore || stoppedNow()
+            if !keeps, !stopped, tracker.accepted || leaseRecord?.build == m.build {
+                await Self.$inLeaseWindow.withValue(true) { await self.putBack(back, limit: offline ? Self.appWindowWait : nil) }
+            }
+            windowFile.delete()
+        }
+        // the build in use could not be leased and the new build's lease is now the Core's: the failures belong to the build
+        // in use's own row, and the row the Core's lease follows starts empty
+        if let home = unleasableHome, leaseRecord?.build == m.build { handOverRow(to: rowOwner ?? home.build) }
+        LeaseWindows.ended(storage)
+        await window.leave()
+        return try r.get()
+    }
+
+    /// Whether the Core this runtime holds is stopped now (a verified stop), read with no Core made for it.
+    private func stoppedNow() -> Bool {
+        #if DEBUG
+        if StagingHooks.core.withLock({ $0 }) != nil { return false }
+        #endif
+        return hostBox.withLock { $0 }?.tick().stopped ?? false
+    }
+
+    /// SDK 4.1.0: at a window's end, the lease of `home` (the build in use) put back: the
+    /// one the Core accepted last, with `qlc_lease_accept` and no request (no `time`, no piece, no attempt told, the row of
+    /// failed attempts as it was: `restoreCachedLease`); only when the Core refuses it (past its end at the Core's clock,
+    /// or the lease) is a lease attempt made for it by 18.4.7, and that failure is left to the next open of the build
+    /// (`asyncOpen`, `leaseAgain`).
+    /// `limit`: on the app's path the request waits 10 s at most, and goes on in the background.
+    func putBack(_ home: ModelManifest, limit: TimeInterval? = nil) async {
+        if restoreCachedLease(home, force: true) { return }
+        guard let limit else {
+            _ = try? await ensureLease(home)
+            return
+        }
+        let attempt = Task { () -> Void in _ = try? await self.ensureLease(home) }
+        _ = await Self.wait(attempt, seconds: limit)
+    }
+
+    /// How long a kept lease of the build in use must still be valid at the Core's clock for a window
+    /// to start (a window installs a build's files and runs one trial: minutes).
+    static let windowLeaseMargin: Int64 = 900
+    /// 44.7 item 3: the longest the app's path waits for a window to end, or for a request of a put-back.
+    static let appWindowWait: TimeInterval = 10
+
+    /// Whether `m`'s build keeps a lease of this install key valid at the Core's clock for
+    /// `windowLeaseMargin` more seconds.
+    func keptLeaseUsable(_ m: ModelManifest) -> Bool {
+        #if DEBUG
+        // tests only (StagingHooks.core): the stand-in's kept leases, and the leases it gave
+        if let standIn = StagingHooks.core.withLock({ $0 }) { return standIn.kept(m) || StagingHooks.standInLeased.withLock { $0.contains(m.build) } }
+        #endif
+        guard let h = try? self.host(), let kept = keptLease(of: m.build) else { return false }
+        let s = h.tick()
+        return !s.stopped && kept.record.expiresAt > s.now + Self.windowLeaseMargin
+    }
+
+    /// Contract 44.5 item 1 (1.23.3): `m`'s build (the build in use) cannot be leased: its lease has ended, past any grace
+    /// (the Core holds no valid lease of it and gives it no grace, and none is kept valid at the Core's clock), and its
+    /// last lease attempt was refused or failed (its row of failed attempts is not empty: a build the server no longer
+    /// leases, 404 build_unknown, a refusal that is not a stop, no answer). A verified stop ends the row and stops the
+    /// Core, so it is never this.
+    func cannotBeLeased(_ m: ModelManifest) -> Bool {
+        #if DEBUG
+        // tests only (StagingHooks.core): a build whose last lease the stand-in refused, with none kept
+        if StagingHooks.core.withLock({ $0 }) != nil {
+            return StagingHooks.standInRefused.withLock { $0.contains(m.build) } && !keptLeaseUsable(m)
+        }
+        #endif
+        guard let h = try? self.host() else { return false }
+        let s = h.tick()
+        if s.stopped { return false }
+        if leaseRecord?.build == m.build, s.hasLease, s.valid || h.leaseGrace().inGrace { return false }
+        if let kept = keptLease(of: m.build), kept.record.expiresAt > s.now { return false }
+        // each build by its own row: the row the Core's lease follows for the build it holds (or with none held), the
+        // build's own row for any other
+        if leaseRecord == nil || leaseRecord?.build == m.build { return retry.withLock { $0.failures } > 0 }
+        return newRow(m.build).failures > 0
+    }
+
+    /// The lease of `m`'s build asked now so its bytes are kept (outside any window); not now when it
+    /// cannot be had.
+    private func keepLeaseOf(_ m: ModelManifest) async throws(RecognizerError) {
+        #if DEBUG
+        if StagingHooks.core.withLock({ $0 }) != nil {
+            _ = try await ensureLease(m)
+            guard keptLeaseUsable(m) else { throw .offline("needs_connection: no kept lease of the build in use") }
+            return
+        }
+        #endif
+        // 44.6 item 5: the floor holds here too: within 30 minutes of a good lease of the build in use, valid where it
+        // is held, no request (else every window that found no kept copy would ask again)
+        _ = try await renewWithinFloor(m)
+        guard keptLeaseUsable(m) else { throw .offline("needs_connection: no kept lease of the build in use") }
+    }
+
+    /// 44.3, 44.7 item 2: the app's open of `build`, or a take's start, ends a window of another build
+    /// first: it stops between files, puts the lease of the build in use back, and is not now with no hold; waited for 10 s
+    /// at most. Nothing from inside a window.
+    /// 44.5 item 1 (1.23.3): an open of a build that cannot be leased never ends a window: the window may be the one
+    /// that gives the install a working model again; the open waits for its end instead. Both within what is left of
+    /// the app's call's 10 s.
+    func endWindows(for m: ModelManifest) async {
+        if Self.inLeaseWindow { return }
+        let window = LeaseWindows.of(storage)
+        if cannotBeLeased(m) {
+            _ = await window.wait(otherThan: m.build, limit: Self.appWait(Self.appWindowWait))
+            return
+        }
+        await window.end(otherThan: m.build, limit: Self.appWait(Self.appWindowWait))
+    }
+
+    /// The app's open of a build that cannot be leased waits for an update's window of another build (never ends it),
+    /// within what is left of the call's 10 s.
+    func waitForWindows(otherThan m: ModelManifest) async {
+        if Self.inLeaseWindow { return }
+        _ = await LeaseWindows.of(storage).wait(otherThan: m.build, limit: Self.appWait(Self.appWindowWait))
+    }
+
+    /// A synchronous open (units()) asks a window of another build to end between its files, with no
+    /// wait (it cannot suspend); a build that cannot be leased asks nothing (`endWindows`).
+    func endWindowsNow(for m: ModelManifest) {
+        if Self.inLeaseWindow || !LeaseWindows.active(storage) || cannotBeLeased(m) { return }
+        LeaseWindows.of(storage).askStopNow(otherThan: m.build)
+    }
+
+    /// Whether the window under way was asked to end.
+    var windowStopRequested: Bool { get async { await LeaseWindows.of(storage).stopRequested } }
+
+    /// SDK 4.1.0: a new build's open, its warm chunk and its close, with its lease in force
+    /// (`underLease`, the caller's), only while no model is open in the Core and no take runs: the Core opens one model at
+    /// a time, and the build in use's model is never closed for a trial (to the 4.1.0 contract an idle one was). The
+    /// build's model opens from the folder's device forms with `context` (no recited index), one chunk of silence runs
+    /// through one stream on the CPU engine (no take, no ayah search, nothing counted: 22.8), and it closes however the
+    /// trial ends. `sentinel` is told `open` just before the native open, `warm` before the chunk and nil after the close;
+    /// `run` the stage the trial is at. Thrown: why it does not open or run here.
+    func trialOpen(_ folder: ModelFolder, context: String, run: TrialRun,
+                   sentinel: @escaping @Sendable (UpdateOutcomes.Stage?) -> Void) async throws(RecognizerError) {
+        do throws(RecognizerError) {
+            try await trialOpenRun(folder, context: context, run: run, sentinel: sentinel)
+        } catch {
+            // contract 44.7 item 0 (1.23.5): a trial the app's own call ended (its open, a warm or context change, a take's
+            // start: each asks the window to end first, `endWindows`) is not now with no hold, as for a take; the
+            // Client's close and removeModels() ask nothing, so a model they close under the trial keeps its hold
+            if await windowStopRequested { run.endedByAppCall = true }
+            throw error
+        }
+    }
+
+    private func trialOpenRun(_ folder: ModelFolder, context: String, run: TrialRun,
+                              sentinel: @escaping @Sendable (UpdateOutcomes.Stage?) -> Void) async throws(RecognizerError) {
+        #if DEBUG
+        // tests only (StagingHooks.core): the trial of a stand-in for the Core
+        if let standIn = StagingHooks.core.withLock({ $0 }) {
+            run.stage = .open
+            sentinel(.open)
+            defer { sentinel(nil) }
+            do { try standIn.trialOpen(folder) } catch { throw (error as? RecognizerError) ?? .engineFailed(code: Int(QLC_E_ENGINE), message: "\(error)") }
+            run.stage = .warm
+            return
+        }
+        #endif
+        // seconds long (the device forms decrypted into memory): never on the cooperative pool
+        let r = await withCheckedContinuation { (c: CheckedContinuation<Result<Void, RecognizerError>, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                do throws(RecognizerError) {
+                    try self.trialOpenNow(folder, context: context, run: run, sentinel: sentinel)
+                    c.resume(returning: .success(()))
+                } catch {
+                    c.resume(returning: .failure(error))
+                }
+            }
+        }
+        try r.get()
+    }
+
+    private func trialOpenNow(_ folder: ModelFolder, context: String, run: TrialRun,
+                              sentinel: (UpdateOutcomes.Stage?) -> Void) throws(RecognizerError) {
+        guard let host = try self.host() else { throw .offline("needs_connection: no install key or lease yet") }
+        // the trial leaves the runtime as it found it: the folder the lease's refresh follows is the
+        // build in use's again
+        let refreshing = lastFolder.withLock { $0 }
+        defer { lastFolder.withLock { if $0?.directory == folder.directory { $0 = refreshing } } }
+        // 44.3: a model open in the Core (the build in use's, between takes) is never closed for it: not now, as a take
+        if host.openSlot.withLock({ (s: CoreHost.OpenSlot) -> Bool in s.model?.isOpen == true }) {
+            run.stage = .wait
+            throw .sessionActive
+        }
+        run.stage = .open
+        sentinel(.open)
+        // cleared after the close (the defers run in reverse)
+        defer { sentinel(nil) }
+        let model = try openModel(folder, context: context, recited: false)
+        // closed however the trial ends, its plaintext wiped (else a run that threw would leave the stream's take flag
+        // set, and the rejected build decrypted and open, the open model a later window put the lease back for)
+        defer {
+            model.close()
+            open.withLock { if $0?.model === model { $0 = nil } }
+        }
+        #if DEBUG
+        StagingHooks.trialOpened.withLock { $0 }?()
+        #endif
+        run.stage = .warm
+        sentinel(.warm)
+        let engine: CoreStreamEngine
+        do throws(RecognizerError) { engine = try CoreStreamEngine(model: model) } catch { throw model.isOpen ? error : CoreStream.closed }
+        defer { engine.reset() }
+        engine.reset()
+        let silence = [Float](repeating: 0, count: max(1, engine.chunkMs) * 16)
+        var heads: [HeadsBuffer]
+        do {
+            heads = try silence.withUnsafeBufferPointer { p in try engine.push(p) }
+            heads += try engine.finish()
+        } catch {
+            // the model closed under the trial (the app's own open at a take's start, a promotion's
+            // prepare, the Client's close) is not now, never the build's failure (44.4: closed under the trial)
+            let e = (error as? RecognizerError) ?? .engineFailed(code: Int(QLC_E_ENGINE), message: "\(error)")
+            if !model.isOpen || e == CoreStream.closed { throw CoreStream.closed }
+            throw e
+        }
+        guard !heads.isEmpty else {
+            if !model.isOpen { throw CoreStream.closed }
+            throw .engineFailed(code: Int(QLC_E_ENGINE), message: "the trial open ran no chunk")
+        }
+    }
+
+    /// SDK 4.1.0: the build folder the lease's refresh follows (the one opened last outside a trial).
+    var refreshFolder: ModelFolder? { lastFolder.withLock { $0 } }
 
     /// At an app start or model open: a refresh in the background when the lease is past `refresh_after` and the
     /// retry steps allow it. Returns at once.
@@ -630,7 +1312,9 @@ final class ProtectedRuntime: @unchecked Sendable {
     func tick() {
         guard let h = try? self.host() else { return }
         let s = h.tick()
-        if s.hasLease, s.refreshDue || renewDue(s), let f = lastFolder.withLock({ $0 }), leaseRecord?.build == f.manifest.build {
+        //never while a window or a trial runs (`refreshInBackground` says so too)
+        if !LeaseWindows.active(storage), s.hasLease, s.refreshDue || renewDue(s), let f = lastFolder.withLock({ $0 }),
+           leaseRecord?.build == f.manifest.build {
             refreshInBackground(f.manifest, now: s.now)
         }
         attestIfOwed(lastFolder.withLock { $0 }?.manifest ?? lastManifest.withLock { $0 })
@@ -653,6 +1337,8 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// The network came back (`NetworkWatch`): after a draw of 0 to 3 s, at most once a minute, an owed attestation that
     /// is due and a renewal that is due and whose row allows it (40.2 item 4, 40.4 items 1 and 2).
     func networkBack() {
+        // during a window or a trial nothing runs, and the minute's try is kept for its end
+        if LeaseWindows.active(storage) { return }
         let now = Date()
         let go = lastNetworkTry.withLock { (t: inout Date?) -> Bool in
             if let t0 = t, now.timeIntervalSince(t0) < AttestPolicy.pathMinGap { return false }
@@ -661,11 +1347,14 @@ final class ProtectedRuntime: @unchecked Sendable {
         }
         guard go else { return }
         let delay = Double.random(in: AttestPolicy.pathDelay) * AttestPolicy.timeScale.withLock { $0 }
+        //the build the refresh follows now, named here (a trial that opens meanwhile makes the new
+        // build the folder followed)
+        let folder = LeaseWindows.active(storage) ? nil : lastFolder.withLock { $0 }
         Task.detached(priority: .utility) { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self else { return }
-            self.attestIfOwed(self.lastFolder.withLock({ $0 })?.manifest ?? self.lastManifest.withLock({ $0 }), networkBack: true)
-            guard let f = self.lastFolder.withLock({ $0 }), let h = try? self.host() else { return }
+            self.attestIfOwed(folder?.manifest ?? self.lastManifest.withLock({ $0 }), networkBack: true)
+            guard let f = folder, let h = try? self.host() else { return }
             let s = h.tick()
             if s.hasLease, s.refreshDue || self.renewDue(s), self.leaseRecord?.build == f.manifest.build {
                 self.refreshInBackground(f.manifest, now: s.now)
@@ -679,6 +1368,9 @@ final class ProtectedRuntime: @unchecked Sendable {
         // a capped install whose lease needs no attestation upgrades while its lease can still open (40.2 item 1); one
         // whose lease needs it keeps a lease that can open until it cannot (item 8)
         guard let server else { return }
+        // no attestation work while a window or a trial runs (an upgrade's new install key would leave the build in use's
+        // kept lease behind); it comes at the next tick after
+        if Self.inLeaseWindow || LeaseWindows.active(storage) { return }
         guard let m else { return attestWithoutModel(server, networkBack: networkBack) }
         let upgradeDue = pendingUpgrade.withLock { $0.map { networkBack || clocks.wallMs() / 1000 >= $0.nextTry } } ?? false
         guard server.attestationOwedAndDue(networkBack) || upgradeDue, !leaseCanOpen() || !server.attestRequired() else { return }
@@ -747,6 +1439,10 @@ final class ProtectedRuntime: @unchecked Sendable {
     }
 
     private func refreshInBackground(_ m: ModelManifest, now: Int64) {
+        //never while a window or a trial runs in this storage folder (the folder the refresh follows
+        // is then the new build's, and a detached renewal would run as the build in use's: its row, its last failure, the
+        // Core's count); the build in use's renewal comes at the next tick after it
+        if Self.inLeaseWindow || LeaseWindows.active(storage) { return }
         // the row's next attempt is on the device's wall clock, as it was written and as a restart reads it back (the
         // Core's `now` is its own clock, anchored at the lease)
         guard retry.withLock({ $0.due(now: clocks.wallMs() / 1000) }) else { return }
@@ -755,9 +1451,14 @@ final class ProtectedRuntime: @unchecked Sendable {
             t = Task.detached(priority: .utility) { [weak self] in
                 guard let self else { return }
                 // SDK 4.0.5 (40.2 item 4): a renewal of the SDK's own, which keeps an owed attestation's schedule
+                //a window that began meanwhile: no renewal now
+                if LeaseWindows.active(self.storage) {
+                    self.refreshing.withLock { $0 = nil }
+                    return
+                }
                 await Self.$inBackground.withValue(true) {
                     do throws(RecognizerError) {
-                        _ = try await self.renew(m)
+                        _ = try await self.renewWithinFloor(m)
                     } catch {
                         self.onSilent(ErrorCause.lease(error, runtime: self))
                     }
@@ -781,7 +1482,7 @@ final class ProtectedRuntime: @unchecked Sendable {
             // SDK 4.0.5 (24.14 item 5): an unattested certificate of another app release attests again, its App Attest
             // retry hold cleared first; (ATTEST_40.md 40.2 items 1 and 8) so does one whose attestation is owed and due.
             // Either waits while the lease the Core holds can still open the model (a new install key would leave it
-            // behind; Android 159c790's rule); else it is the install's certificate until it ends
+            // behind; as on Android); else it is the install's certificate until it ends
             let again = StoredCertificate.attestsAgain(c, attestedWith: stored.appRelease, release: server.appRelease)
             let owed = c.att == "none" && server.attestationOwedAndDue(false)
             // SDK 4.0.5 (40.2 items 1 and 10): where the lease needs no attestation, an owed attestation is the background's
@@ -949,16 +1650,25 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// Core accepts). An attempt that asked nothing of the server is not told, nor a verified stop (the Core cleared
     /// the lease). The Core keeps it with the lease in its saved state.
     private func fetchLease(_ m: ModelManifest) async throws(RecognizerError) -> LeaseRecord {
+        // SDK 4.1.0: an update holds the Core's one lease for its build a moment (`underLease`): a lease of another build
+        // waits for its end, at most `leaseWindowWait`, so it never takes the lease from under the update's installs
+        if !Self.inLeaseWindow { _ = await LeaseWindows.of(storage).wait(otherThan: m.build, limit: Self.appWait(leaseWindowWait)) }
+        // 44.6 items 3 and 6: a new build's attempts wait as its own row says (18.4.7.3's times), never the build in use's
+        if let n = Self.newBuild, n == m.build, !newRow(n).due(now: clocks.wallMs() / 1000) {
+            throw .offline("needs_connection: the new build's next lease attempt is not due yet (18.4.7.3)")
+        }
         let trace = LeaseAttemptTrace()
         attempts.withLock { $0.running += 1 }
         defer { attempts.withLock { $0.running -= 1 } }
         // one operation for the causes it makes (4.0.1, RequestTrace)
         let (result, last) = await RequestTrace.scope { () async -> (Result<LeaseRecord, RecognizerError>, RequestTrace.Entry?) in
             let r = await LeaseAttemptTrace.$current.withValue(trace) { () async -> Result<LeaseRecord, RecognizerError> in
-                do throws(RecognizerError) {
-                    return .success(try await self.request(m))
-                } catch {
-                    return .failure(error)
+                await Self.$attemptBuild.withValue(m.build) { () async -> Result<LeaseRecord, RecognizerError> in
+                    do throws(RecognizerError) {
+                        return .success(try await self.request(m))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
             }
             // the attempt's last request through a role (28.7), for the report of an open in grace
@@ -966,19 +1676,26 @@ final class ProtectedRuntime: @unchecked Sendable {
         }
         switch result {
         case .success(let r):
-            attempts.withLock { $0.endedAtMs = 0; $0.unreachable = false; $0.error = nil; $0.hostRole = nil; $0.fallback = nil }
+            // 44.6 item 6: the build in use's attempts only
+            if Self.newBuild == nil {
+                attempts.withLock { $0.endedAtMs = 0; $0.unreachable = false; $0.error = nil; $0.hostRole = nil; $0.fallback = nil }
+            }
             // 24.14 item 4: a lease ends what a refusal for attestation left remembered
             attestRefusalFile.delete()
             return r
         case .failure(let e):
-            told(e, trace, last)
+            told(e, trace, last, build: m.build)
             throw e
         }
     }
 
-    private func told(_ e: RecognizerError, _ trace: LeaseAttemptTrace, _ last: RequestTrace.Entry? = nil) {
-        // 40.2 item 10: an upgrade's failure says nothing of the lease in force (the capped one keeps working)
-        guard trace.asked, !trace.stopped, Self.upgrading == nil else { return }
+    private func told(_ e: RecognizerError, _ trace: LeaseAttemptTrace, _ last: RequestTrace.Entry? = nil, build: String) {
+        // 40.2 item 10: an upgrade's failure says nothing of the lease in force (the capped one keeps working). SDK 4.1.0
+        //: nor does a new build's: `qlc_lease_attempt` marks the lease the Core holds, the build in
+        // use's, and the new build's failure never begins or ends its grace. Nor a build's whose lease the Core does not
+        // hold (another build's in force): that lease's grace is not this build's to end
+        guard trace.asked, !trace.stopped, Self.upgrading == nil, Self.newBuild == nil else { return }
+        if let held = leaseRecord?.build, held != build { return }
         (try? host())?.leaseAttempt(refused: trace.apiRefusal)
         let cause = lastFailure.withLock { $0?.cause }
         let reason = Self.graceReason(cause, status: trace.status)
@@ -1161,6 +1878,15 @@ final class ProtectedRuntime: @unchecked Sendable {
                     lastFailure.withLock { $0 = nil }
                     return kept
                 }
+                // an attempt whose app call stopped waiting, with another build open or held in the Core: the lease is kept for
+                // this build's next open, never accepted under the other (its open would fail on it, and the other build's
+                // lease would no longer be the one in force)
+                if let call = Self.attemptCall, call.ended, anotherBuildInCore(m) {
+                    let rec = LeaseRecord(build: m.build, base: base.absoluteString, expiresAt: answer.expiresAt,
+                                          refreshAfter: answer.refreshAfter, issuedAt: answer.issuedAt)
+                    keepLease(rec, answer.lease, manifest: raw)
+                    return rec
+                }
                 let accepted: (expiresAt: Int64, refreshAfter: Int64)
                 do throws(CoreFailure) {
                     if let kept = verdict.withLock({ $0 }), kept.body == resp.body {
@@ -1197,7 +1923,7 @@ final class ProtectedRuntime: @unchecked Sendable {
                     let cause = ErrorCause(stage: "lease", reason: "invalid_answer", httpStatus: 200, errorCode: check)
                     return try fail(error.recognizerError, outcome, now: now(), cause: cause)
                 }
-                // 18.4.5, 18.6.7 (spec fix 16, quranlab-core d128af8): the answer's piece right after the accept of
+                // 18.4.5, 18.6.7 (spec fix 16): the answer's piece right after the accept of
                 // the same answer, always. The Core keeps it pending (in its saved state too) and puts it in force at
                 // the next model open; a piece is the last good one only once a lease asked under it was accepted and a
                 // model opened after that. A piece that does not verify changes nothing.
@@ -1216,6 +1942,11 @@ final class ProtectedRuntime: @unchecked Sendable {
                 StagingHooks.beforeLeaseStore.withLock { $0 }?()
                 #endif
                 storeLease(rec)
+                // SDK 4.1.0: its bytes kept, so the Core gets it back with no request after another build's lease
+                keepLease(rec, answer.lease, manifest: raw)
+                // 44.6 item 5: a good lease of the build, the floor's start
+                noteGoodLease(m.build)
+                Self.window?.accepted = true
                 lastFailure.withLock { $0 = nil }
                 onLease(.ok)
                 return rec
@@ -1233,6 +1964,8 @@ final class ProtectedRuntime: @unchecked Sendable {
                 // monotonic check (`storeLease`)
                 endRetryRow()
                 leaseFile.delete()
+                // SDK 4.1.0: and no lease kept for a build is ever put back
+                leaseCacheFile.delete()
                 return true
             }
             let refusal = LeaseRefusal.classify(status: resp.status, body: resp.body)
@@ -1283,20 +2016,25 @@ final class ProtectedRuntime: @unchecked Sendable {
                 // SDK 4.0.5 (ERRORS_40 24.14 item 2): `lease_attestation_required` is reason `refused`, as on every SDK
                 // (4.0.3 and 4.0.4 said `attestation_failed`)
                 let reason = code == "lease_integrity_failed" ? "integrity_failed" : "refused"
-                // 24.3 (69326fb): an integrity refusal's error_code is the check it names (`verdict:boot`, `core`)
+                // 24.3: an integrity refusal's error_code is the check it names (`verdict:boot`, `core`)
                 let body = (try? JSONSerialization.jsonObject(with: resp.body)) as? [String: Any]
                 let errorCode = code == "lease_integrity_failed" ? (HTTPClient.reason(body) ?? code) : code
                 let cause = ErrorCause(stage: "lease", reason: reason, httpStatus: resp.status, errorCode: errorCode)
                 let error = refusal.error(status: resp.status, body: resp.body)
                 // 24.14 item 4: remembered with the app's release, so the app's next call within 10 minutes asks nothing
                 if code == "lease_attestation_required", case .serverRejected(let st, let c, let msg, _) = error {
-                    attestRefusalFile.write(AttestationRefusal(at: now(), appRelease: server.appRelease, status: st, code: c, message: msg))
+                    // SDK 4.1.0: a new build's refusal never holds the build in use's calls
+                    if Self.newBuild == nil {
+                        attestRefusalFile.write(AttestationRefusal(at: now(), appRelease: server.appRelease, status: st, code: c, message: msg))
+                    }
                     // SDK 4.0.5 (ATTEST_40.md 40.2 item 8): never given up: the attestation is owed now, made in the
                     // background with 40.2's tries, and the lease asked again once it is accepted
                     // only a certificate without attestation is owed one (an attested one refused is the server's to
                     // explain: attesting again would make a new key and the same refusal)
                     if cert.att == "none" { server.oweAttestation() }
-                    let build = m
+                    // a detached task carries no window's marks, so its lease is the build in use's,
+                    // named here, never the window's new build
+                    let build = Self.newBuild == nil ? m : refreshFolder?.manifest
                     Task.detached(priority: .utility) { [weak self] in self?.attestIfOwed(build) }
                 }
                 return try fail(error, code.hasPrefix("lease_attestation") ? .attestation : .refused, now: now(), cause: cause)
@@ -1316,10 +2054,27 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// A failed lease request: counted, the retry steps advanced, its cause kept (`cause`, else the error's own), and
     /// the error thrown.
     private func fail(_ e: RecognizerError, _ outcome: LeaseOutcome, now: Int64, cause: ErrorCause? = nil) throws(RecognizerError) -> LeaseRecord {
+        let retryAfter = LeaseAttemptTrace.current?.retryAfter ?? 0
+        // SDK 4.1.0: a new build's failure moves its own row (kept across restarts) and is never
+        // the build in use's last failure, row or count
+        if let n = Self.newBuild {
+            if LeaseAttemptTrace.current?.wasHeld != true { failRow(n, now: now, retryAfter: retryAfter) }
+            onLease(outcome)
+            throw e
+        }
+        // a failure of a build whose lease the Core does not hold (another build's in force) is that build's own: its row,
+        // never the row, last failure or Core count of the build the Core holds
         // 4.0.1: with the role of the request that failed and whether it was asked of more than one host (24.2)
         let failure = CausedFailure(error: e, cause: (cause ?? ErrorCause.of(e, stage: "lease")).traced())
+        if let b = Self.attemptBuild, let held = leaseRecord?.build, held != b {
+            if LeaseAttemptTrace.current?.wasHeld != true { failRow(b, now: now, retryAfter: retryAfter) }
+            // an app call's attempt keeps its cause for the app's error and its report (24.4 rule 2: an answer the Core
+            // refused is never needs_connection)
+            if Self.attemptCall != nil { lastFailure.withLock { $0 = failure } }
+            onLease(outcome)
+            throw e
+        }
         lastFailure.withLock { $0 = failure }
-        let retryAfter = LeaseAttemptTrace.current?.retryAfter ?? 0
         // 18.4.7.3 item 4: an attempt that met a held route sent nothing; it is no failed attempt and moves no wait
         if LeaseAttemptTrace.current?.wasHeld != true, Self.upgrading == nil {
             let row = retry.withLock { (r: inout LeaseRetry) -> LeaseRetry in
@@ -1332,8 +2087,8 @@ final class ProtectedRuntime: @unchecked Sendable {
         throw e
     }
 
-    /// SDK 4.0.5 (ATTEST_40.md 40.2 item 1): `POST /v1/model-key?sdk=<version>`: qlab-api reads the SDK's version from the
-    /// request first for a strict app (its `leaseSdkVersion`), so a robust SDK is never taken for an older one.
+    /// SDK 4.0.5 (ATTEST_40.md 40.2 item 1): `POST /v1/model-key?sdk=<version>`: the server reads the SDK's version from
+    /// the request first for a strict app (its `leaseSdkVersion`), so a robust SDK is never taken for an older one.
     static func leaseURL(_ api: URL) -> URL {
         let base = api.appendingPathComponent("v1/model-key")
         guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return base }
@@ -1355,8 +2110,10 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// lease whose server issue time is older than the saved one of its build never replaces it (nor ends the row), and
     /// none is stored once the Core is stopped (a verified stop that came while this store waited: the stop's clear,
     /// under the same lock, is the last word). True when `rec` was stored.
+    /// SDK 4.1.0: `endsRow` false for a lease put back; a new
+    /// build's lease ends that build's own row, never the build in use's (44.6 item 6).
     @discardableResult
-    func storeLease(_ rec: LeaseRecord) -> Bool {
+    func storeLease(_ rec: LeaseRecord, endsRow: Bool = true) -> Bool {
         let lock = FolderLocks.lock(storage)
         lock.lock()
         defer { lock.unlock() }
@@ -1366,8 +2123,84 @@ final class ProtectedRuntime: @unchecked Sendable {
             return false
         }
         leaseFile.write(rec)
-        endRetryRow()
+        if endsRow {
+            // the build's own row (a new build's, or one the Core did not hold) ends with its lease, and the row the
+            // Core's lease follows when it is that build's
+            endNewRow(rec.build)
+            if Self.newBuild != rec.build { endRetryRow() }
+        }
         return true
+    }
+
+    /// SDK 4.1.0: the new build's own row of failed attempts, read back as a start reads a row.
+    /// A failed attempt in `build`'s own row (a new build's, or a build the Core does not hold), the other rows kept. A
+    /// file that cannot be read now is not written (its rows would be lost); a damaged one is written anew.
+    private func failRow(_ build: String, now: Int64, retryAfter: Int) {
+        var row = newRow(build)
+        row.failed(now: now, retryAfter: retryAfter)
+        let read = newRetryFile.read()
+        if read.refusedNow { return }
+        var all = read.takingUnreadableAsMissing ?? [:]
+        all[build] = row
+        newRetryFile.write(all)
+    }
+
+    /// The build in use's row of failed attempts handed to `build`'s own (the Core now holds another build's lease: its
+    /// row starts empty).
+    private func handOverRow(to build: String) {
+        let row = retry.withLock { $0 }
+        if row.failures > 0 {
+            let read = newRetryFile.read()
+            if !read.refusedNow {
+                var all = read.takingUnreadableAsMissing ?? [:]
+                all[build] = row
+                newRetryFile.write(all)
+            }
+        }
+        endRetryRow()
+    }
+
+    private func newRow(_ build: String) -> LeaseRetry {
+        (newRetryFile.read().takingUnreadableAsMissing?[build] ?? LeaseRetry()).readBack(now: clocks.wallMs() / 1000)
+    }
+
+    private func endNewRow(_ build: String) {
+        guard var all = newRetryFile.read().takingUnreadableAsMissing, all[build] != nil else { return }
+        all[build] = nil
+        if all.isEmpty { newRetryFile.delete() } else { newRetryFile.write(all) }
+    }
+
+    /// SDK 4.1.0: when the Core last accepted a lease asked of the server for `build`: the memory's
+    /// value, raised (never lowered) by the one read back from disk.
+    private func floorAt(_ build: String) -> Int64? {
+        let disk = floorFile.read().takingUnreadableAsMissing ?? [:]
+        return floor.withLock { (f: inout [String: Int64]) -> Int64? in
+            for (k, v) in disk where v > (f[k] ?? 0) { f[k] = v }
+            return f[build]
+        }
+    }
+
+    /// A good lease of `build` (the Core accepted one asked of the server): the floor's start, in memory first.
+    private func noteGoodLease(_ build: String) {
+        let now = clocks.wallMs() / 1000
+        let all = floor.withLock { (f: inout [String: Int64]) -> [String: Int64] in
+            f[build] = now
+            f = f.filter { now >= $0.value && now - $0.value < UpdateOutcomes.leaseFloorSeconds }
+            return f
+        }
+        floorFile.write(all)
+    }
+
+    /// 44.6 item 5: within 30 minutes of a good lease of `m`'s build, the lease held for it while it is valid (the Core's,
+    /// else its kept lease accepted again); nil when the floor does not hold or that lease is not valid (a request may go).
+    private func heldWithinFloor(_ m: ModelManifest) -> LeaseRecord? {
+        let now = clocks.wallMs() / 1000
+        guard let at = floorAt(m.build), now >= at, now - at < UpdateOutcomes.leaseFloorSeconds, let h = try? self.host() else { return nil }
+        let s = h.tick()
+        if s.stopped { return nil }
+        if s.valid, let r = leaseRecord, r.build == m.build { return r }
+        if restoreCachedLease(m, force: true), let r = leaseRecord, r.build == m.build { return r }
+        return nil
     }
 
     /// The row of failures ends (a lease the Core accepted, a verified stop), here and on disk.
@@ -1417,7 +2250,7 @@ final class ProtectedRuntime: @unchecked Sendable {
         guard let base else { return nil }
         if Endpoints.baseParts(base.absoluteString) != nil { return base }
         #if DEBUG
-        // debug builds only (StagingHooks): a host a staging test named, over https and in the same form as any other
+        // debug builds only (StagingHooks): a test server's host, over https and in the same form as any other
         if let host = base.host?.lowercased(), StagingHooks.baseHosts.withLock({ $0.contains(host) }),
            var c = URLComponents(url: base, resolvingAgainstBaseURL: false) {
             c.host = "staging.quranlab.ai"
@@ -1447,27 +2280,36 @@ final class ProtectedRuntime: @unchecked Sendable {
             } catch {
                 if error.isBusy, !closed {
                     // Every install goes beside the open model first: another build (its own folder) or another context
-                    // installs while it is open (quranlab-core d128af8). The Core refuses only a file that model reads:
+                    // installs while it is open. The Core refuses only a file that model reads:
                     // a file of its own build with context "*" or its context (the accelerator build's files, the
                     // reference table of the build in use). Then, as qlcore.h says, the model is closed between takes,
                     // the file installed, and the model opens again at the next take (the take runner's CPU engine, the
-                    // accelerator's reload).
-                    try closeModelForInstall(host)
+                    // accelerator's reload). SDK 4.1.0: the caller waited for the take's end already, by suspending
+                    // (`awaitNoTake`, the installer's `beforeInstall`); a take that started right after that wait is
+                    // waited for here a moment only
+                    try closeModelForInstall(host, timeout: Self.installRaceSeconds)
                     closed = true
                     continue
                 }
-                if error.isPlaintextMismatch { onIssue("update_failed", "model_decrypt_failed") }
+                // 18.2.4 as 1.23.0 amends it: in a trial the plaintext mismatch is the trial's report,
+                // trial:install:file:15, never model_decrypt_failed
+                if error.isPlaintextMismatch, Self.window == nil { onIssue("update_failed", "model_decrypt_failed") }
                 throw error.recognizerError
             }
         }
     }
 
     /// Waits for the open model to have no take on it (at most `timeout`, checked every quarter second), then closes
-    /// it. A model in use all that time leaves the install for later (`offline`: the update and
-    /// the promotion's download are tried again).
+    /// it. A model in use all that time leaves the install for later.
     /// SDK 4.0.3: the Core's open model, whichever runtime opened it (`CoreHost.openSlot`): a model a closed Client's
     /// Model keeps open makes the Core refuse the install as this runtime's own does.
-    private func closeModelForInstall(_ host: CoreHost, timeout: TimeInterval = 30) throws(RecognizerError) {
+    /// SDK 4.1.0: a take still running is "not now" (`sessionActive`, `CoreFailure.isBusy`): never a failed download, a
+    /// promotion failure or a backoff, and the files downloaded stay for the next try. The wait for the take's end is
+    /// the caller's, by suspending (`awaitNoTake`): to the end of the take for an update and the promotion's download,
+    /// bounded where an app's call must answer. To 4.0.5 this thread waited 30 s at most and then failed the download
+    /// (`offline`, counted as reason `other`, and the promotion's download stage as `network` with its backoff of 1, 6
+    /// and 24 hours): a large share of the Neural Engine downloads on iOS.
+    private func closeModelForInstall(_ host: CoreHost, timeout: TimeInterval) throws(RecognizerError) {
         let until = Date().addingTimeInterval(timeout)
         while true {
             let closed = host.openSlot.withLock { (s: CoreHost.OpenSlot) -> Bool in
@@ -1477,8 +2319,31 @@ final class ProtectedRuntime: @unchecked Sendable {
                 return true
             }
             if closed { return }
-            if Date() >= until { throw .offline("the model is in a take; its files are installed later") }
+            if Date() >= until { throw .sessionActive }
             Thread.sleep(forTimeInterval: 0.25)
+        }
+    }
+
+    /// SDK 4.1.0: how long an install that the Core refused for the open model waits, holding its thread, for a take
+    /// that started after the caller's own wait (`awaitNoTake`); past it the install is not now.
+    static let installRaceSeconds: TimeInterval = 2
+
+    /// SDK 4.1.0: waits, by suspending, until no take runs on the Core's open model when that model is `folder`'s (an
+    /// install into the folder of the model in use needs it closed between takes): at most `limit` seconds, or with nil
+    /// until the take ends. True when nothing runs on it, another folder's model is open, or none; false past the limit
+    /// or once the caller is cancelled.
+    func awaitNoTake(in folder: URL, limit: TimeInterval?) async -> Bool {
+        let until = limit.map { Date().addingTimeInterval($0) }
+        let path = folder.standardizedFileURL.path
+        while true {
+            let busy = liveHost?.openSlot.withLock { (s: CoreHost.OpenSlot) -> Bool in
+                guard let m = s.model, m.isOpen, m.folder.standardizedFileURL.path == path else { return false }
+                return !m.isIdle
+            } ?? false
+            if !busy { return true }
+            if Task.isCancelled { return false }
+            if let until, Date() >= until { return false }
+            try? await Task.sleep(nanoseconds: 250_000_000)
         }
     }
 
@@ -1506,7 +2371,9 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// A close whose last call still runs, or a model let go a moment ago, keeps the Core busy for a moment: the open is
     /// tried again within the same wait. Tried before (to 4.0.2): a slot per runtime, without a lock. A second Client
     /// met the first one's model as `engine_failed` (`busy`) at `model_open`, and so did two opens of one Client at once.
-    func openModel(_ folder: ModelFolder, context: String) throws(RecognizerError) -> CoreModel {
+    /// SDK 4.1.0: `recited` false opens the model without loading the build's recited index (a trial open, `trialOpen`:
+    /// the Core holds one index, the build in use's).
+    func openModel(_ folder: ModelFolder, context: String, recited: Bool = true) throws(RecognizerError) -> CoreModel {
         guard let raw = folder.manifest.raw, let host = try self.host() else { throw .offline("needs_connection: no lease on this device yet") }
         lastFolder.withLock { $0 = folder }
         // this runtime's model on an earlier Core (a new install key made a new one) is closed first, as before
@@ -1537,6 +2404,12 @@ final class ProtectedRuntime: @unchecked Sendable {
                     }
                 }
                 let model: CoreModel
+                #if DEBUG
+                // tests only (StagingHooks.refuseOpens): the Core's refusal of an open under another build's lease
+                if StagingHooks.refuseOpens.withLock({ (n: inout Int) -> Bool in defer { n = max(0, n - 1) }; return n > 0 }) {
+                    return .failed(CoreFailure(status: Int(QLC_E_LEASE), detail: Int(QLC_D_LEASE_KEY_ID), call: "qlc_model_open"))
+                }
+                #endif
                 do throws(CoreFailure) {
                     model = try host.open(manifest: raw, in: folder.directory, context: context, threads: 0)
                 } catch {
@@ -1548,13 +2421,14 @@ final class ProtectedRuntime: @unchecked Sendable {
                 }
                 s.model = model
                 s.opener = self
+                s.manifest = folder.manifest
                 open.withLock { $0 = (model, folder.directory) }
                 return .opened(model, fresh: true)
             }
             switch step {
             case .opened(let model, let fresh):
                 // the recited index once per runtime and Core, also for a model another runtime opened
-                if fresh { prepareRecited(host, folder) }
+                if fresh, recited { prepareRecited(host, folder) }
                 return model
             case .wait(let busy):
                 guard Date() < until else {
@@ -1567,7 +2441,7 @@ final class ProtectedRuntime: @unchecked Sendable {
             case .failed(let error):
                 if error.status == QLC_E_FILE {
                     // a device form that fails its tag: the folder's device forms go, and the next model() installs again
-                    removeDeviceForms(folder.directory)
+                    Self.removeDeviceForms(folder.directory)
                 }
                 throw error.recognizerError
             case .incompatible:
@@ -1581,7 +2455,8 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// once when there is nothing to wait for.
     func awaitOpenable(_ folder: ModelFolder, context: String) async {
         guard let host = liveHost else { return }
-        let until = Date().addingTimeInterval(openWait)
+        // 44.7 item 3: within what is left of the app call's 10 s
+        let until = Date().addingTimeInterval(Self.appWait(openWait))
         while Date() < until {
             let inUse = host.openSlot.withLock { (s: CoreHost.OpenSlot) -> Bool in
                 // none; one this runtime opened (closed at once, as before); this folder and context (shared)
@@ -1597,9 +2472,21 @@ final class ProtectedRuntime: @unchecked Sendable {
     /// SDK 4.0.3: an async API's call that opens the Core's model (`model()`'s warm-up, `prepare`, a take's start): the
     /// wait for another Client's take is done here by suspending (`awaitOpenable`), and the open in `body` never blocks
     /// its thread (`asyncWaited`).
+    /// SDK 4.1.0: an open the Core refused for the lease it holds, another build's (`CoreFailure.isOtherBuildsLease`),
+    /// leases the folder's own build again (`leaseAgain`) and runs once more; a failure of that lease is the call's.
     static func asyncOpen<T: Sendable>(_ folder: ModelFolder, context: String,
                              _ body: () async throws(RecognizerError) -> T) async throws(RecognizerError) -> T {
-        if let runtime = current.withLock({ $0 }) { await runtime.awaitOpenable(folder, context: context) }
+        // 44.7 item 3: one 10 s for every wait of the call (here, the lease's, a take's start's)
+        try await appCall { () async throws(RecognizerError) -> T in try await asyncOpenNow(folder, context: context, body) }
+    }
+
+    private static func asyncOpenNow<T: Sendable>(_ folder: ModelFolder, context: String,
+                                                  _ body: () async throws(RecognizerError) -> T) async throws(RecognizerError) -> T {
+        let runtime = current.withLock { $0 }
+        if let runtime {
+            await runtime.endWindows(for: folder.manifest)
+            await runtime.awaitOpenable(folder, context: context)
+        }
         let r: Result<T, RecognizerError> = await $asyncWaited.withValue(true) { () async -> Result<T, RecognizerError> in
             do throws(RecognizerError) {
                 return .success(try await body())
@@ -1607,7 +2494,16 @@ final class ProtectedRuntime: @unchecked Sendable {
                 return .failure(error)
             }
         }
-        return try r.get()
+        guard case .failure(let e) = r, CoreFailure.isOtherBuildsLease(e), let runtime else { return try r.get() }
+        _ = try await runtime.leaseAgain(folder.manifest, refusal: e)
+        let again: Result<T, RecognizerError> = await $asyncWaited.withValue(true) { () async -> Result<T, RecognizerError> in
+            do throws(RecognizerError) {
+                return .success(try await body())
+            } catch {
+                return .failure(error)
+            }
+        }
+        return try again.get()
     }
 
     // MARK: R2, the accelerator
@@ -1670,13 +2566,21 @@ final class ProtectedRuntime: @unchecked Sendable {
             break
         }
         recitedHosts.withLock { $0.append(ObjectIdentifier(host)) }
-        var ids = pendingTakes()
-        if let open = host.recitedOpen(), !ids.contains(open) { ids.append(open) }
-        // a take the journal finished already keeps its result there (qlc_recited_done, R5); the others are finished now
+        // a take the journal finished already keeps its result there (qlc_recited_done, R5); the others are finished now.
+        // SDK 4.1.0 (22.8 item 4): only a take with no report and no blank close is searched; a reported take left open is
+        // closed blank, and the SDK's own blank take is left as it is (to 22.8 the open take was always searched)
         var done: [UInt64: CoreRecited?] = [:]
         for d in host.recitedDone() { done[d.take] = d.range }
-        for id in ids {
-            if let r = done[id] { onRecovered(id, r) } else { onRecovered(id, host.recitedFinish(id, flags: RecitedSwitch.flags)) }
+        for step in RecitedDecision.recoveryPlan(pending: pendingTakes(), open: host.recitedOpen(), done: done, blanks: blankTakes()) {
+            switch step {
+            case .stored(let id, let r):
+                onRecovered(id, r)
+            case .search(let id):
+                onRecovered(id, host.recitedFinish(id, flags: RecitedSwitch.flags))
+            case .closeBlank(let id):
+                onBlank(RecitedDecision.blank(id))
+                _ = host.recitedBegin(RecitedDecision.blank(id))
+            }
         }
     }
 
@@ -1688,7 +2592,7 @@ final class ProtectedRuntime: @unchecked Sendable {
         return m
     }
 
-    /// 4.0.1 (Gate C, 2026-11-20): the open model of `folder` closed when nothing runs on it (no call, no take), its
+    /// SDK 4.0.1: the open model of `folder` closed when nothing runs on it (no call, no take), its
     /// plaintext wiped: a model `client.model()` opened and did not hand out is never left open with no owner. Another
     /// folder's open model, or one in use, is left as it is. SDK 4.0.3: the Core's open model, whichever runtime opened it.
     func closeIdleModel(of folder: ModelFolder) {
@@ -1720,7 +2624,8 @@ final class ProtectedRuntime: @unchecked Sendable {
         o?.close()
     }
 
-    private func removeDeviceForms(_ folder: URL) {
+    /// A folder's device forms (and their working files) removed: the next install makes them again.
+    static func removeDeviceForms(_ folder: URL) {
         let fm = FileManager.default
         guard let e = fm.enumerator(at: folder, includingPropertiesForKeys: nil) else { return }
         var gone: [URL] = []
@@ -1740,6 +2645,96 @@ enum RecitedSwitch {
     }
 
     static var flags: UInt32 { (QuranLab.cloud?.currentConfig?.flags.recited_twins ?? true) ? 0 : 2 }
+}
+
+/// SDK 4.1.0: the moments an update holds the Core's one lease for its build (`ProtectedRuntime.underLease`), one at a
+/// time per storage folder (one Core); a lease of another build waits for their end.
+actor LeaseWindow {
+    private var holder: String?
+    /// The window under way was asked to end (the app's open, a take's start).
+    private var stopAsked = false
+    /// A synchronous open's ask (`askStopNow`), the build it opens: it cannot wait on the actor.
+    private nonisolated let syncStop = Locked<String?>(nil)
+
+    /// The build whose window is held now, if any.
+    var build: String? { holder }
+
+    /// Enters the window once no other holds it: within `limit` seconds (nil: whenever that is), never once the caller
+    /// is cancelled. True when it entered.
+    @discardableResult
+    func enter(_ build: String, limit: TimeInterval? = nil) async -> Bool {
+        let until = limit.map { Date().addingTimeInterval($0) }
+        while holder != nil {
+            if Task.isCancelled { return false }
+            if let until, Date() >= until { return false }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        holder = build
+        stopAsked = false
+        syncStop.withLock { $0 = nil }
+        return true
+    }
+
+    func leave() {
+        holder = nil
+        stopAsked = false
+        syncStop.withLock { $0 = nil }
+    }
+
+    /// Whether the window under way was asked to end.
+    var stopRequested: Bool {
+        guard let h = holder else { return false }
+        return stopAsked || syncStop.withLock { $0.map { $0 != h } ?? false }
+    }
+
+    /// A synchronous open of `build` (units(), with no wait) asks a window of another build to end
+    /// between its files; it does not wait.
+    nonisolated func askStopNow(otherThan build: String) {
+        syncStop.withLock { $0 = build }
+    }
+
+    private func askStop(otherThan build: String) -> Bool {
+        guard let h = holder, h != build else { return false }
+        stopAsked = true
+        return true
+    }
+
+    /// Asks a window of another build than `build` to end, and waits for its end at most `limit` seconds.
+    nonisolated func end(otherThan build: String, limit: TimeInterval) async {
+        guard await askStop(otherThan: build) else { return }
+        _ = await wait(otherThan: build, limit: limit)
+    }
+
+    /// Waits while a window of another build than `build` is held, at most `limit` seconds; true when it waited.
+    nonisolated func wait(otherThan build: String, limit: TimeInterval) async -> Bool {
+        let until = Date().addingTimeInterval(limit)
+        var waited = false
+        while let held = await self.build, held != build, Date() < until {
+            waited = true
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return waited
+    }
+}
+
+/// SDK 4.1.0: the lease window of each storage folder (`LeaseWindow`), as `FolderLocks`.
+enum LeaseWindows {
+    private static let all = Locked<[String: LeaseWindow]>([:])
+    static func of(_ storage: URL) -> LeaseWindow {
+        all.withLock { (m: inout [String: LeaseWindow]) -> LeaseWindow in
+            let k = storage.standardizedFileURL.path
+            if let w = m[k] { return w }
+            let w = LeaseWindow()
+            m[k] = w
+            return w
+        }
+    }
+
+    /// The folders with a window under way in this process.
+    private static let running = Locked<[String: Int]>([:])
+    static func began(_ storage: URL) { running.withLock { $0[storage.standardizedFileURL.path, default: 0] += 1 } }
+    static func ended(_ storage: URL) { running.withLock { $0[storage.standardizedFileURL.path, default: 1] -= 1 } }
+    static func active(_ storage: URL) -> Bool { running.withLock { ($0[storage.standardizedFileURL.path] ?? 0) > 0 } }
 }
 
 /// One lease request in flight per build: a second caller waits for the first one's answer.

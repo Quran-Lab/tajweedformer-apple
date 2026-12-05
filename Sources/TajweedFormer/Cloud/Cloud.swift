@@ -297,7 +297,7 @@ final class QuranLabCloud: Sendable {
                                upgrade: { (k: any InstallKey) async throws(CloudError) -> String in try await t.certify(k, attestedOnly: true) })
         }
         #if DEBUG
-        // debug builds only (StagingHooks): the clocks a staging test moves
+        // debug builds only (StagingHooks): the clocks a test moves
         let runtime = ProtectedRuntime(storage: storage, server: leaseServer, keys: InstallKeyring(storage: storage),
                                        clocks: StagingHooks.clocks.withLock { $0 })
         #else
@@ -316,11 +316,13 @@ final class QuranLabCloud: Sendable {
         runtime.onSilent = { (c: ErrorCause) in
             // contract 24.1 item 2: a background lease renewal that failed; the model is on the device and keeps its
             // lease until it ends, and a plain network failure is not reported
-            guard c.reason != "network" else { return }
+            guard !ErrorRules.noAnswer.contains(c.reason) else { return }
             reports.occur(c, code: "none", enabled: config.current?.flags.issues ?? true)
         }
         runtime.onRecovered = { (take: UInt64, range: CoreRecited?) in leaseAnalytics.countRecovered(take: take, measured: range) }
         runtime.pendingTakes = { leaseAnalytics.pendingTakeIDs }
+        runtime.blankTakes = { leaseAnalytics.blankTakeIDs }
+        runtime.onBlank = { (take: UInt64) in leaseAnalytics.recitedBlank(take) }
         // R10: the learner's days in the Core's recited journal (`qlc_days_*`)
         leaseAnalytics.learnerDays.withLock { $0 = CoreLearnerDays(host: { [weak runtime] in try? runtime?.host() }) }
         let issueApp = app, issueOn = cloud.issueReports
@@ -377,8 +379,8 @@ final class QuranLabCloud: Sendable {
             // SDK 4.0: the build's files from the lease answer's model folder (ModelUpdater). 4.0.1 (28.4): the manifest
             // from the same folder through the `models` hosts when this install holds a lease of the build (a lease from
             // a backup host names that backup's model host), else from the build's folder under Quran Lab's model base (the
-            // path qlab-api names in every lease; the 4.0 config names no base, and a base an older config names is not
-            // used)
+            // path the server names in every lease; the 4.0 config names no base, and a base an older config names is
+            // not used)
             var cdn = CDNClient(http: http, base: ModelHost.manifestBase(explicit: explicitBase), auth: auth, verifier: cdnVerifier,
                                 refused: { gate.note($0, from: .model) }, accepted: { gate.accepted(.model) },
                                 protocolSeen: { ModelDownloadRecord.note($0) })
@@ -410,6 +412,11 @@ final class QuranLabCloud: Sendable {
                                })
         errorReports.onNew.withLock { $0 = { [weak self] in self?.errorReportMade() } }
         updater.downloadEnded.withLock { $0 = { [weak self] failed in self?.downloadEnded(failed: failed) } }
+        // SDK 4.1.0: a failed trial's issue (`update_failed`, `trial:<stage>:<code>`) and a fetch's security
+        // signal, with the build's version
+        updater.issue.withLock {
+            $0 = { [weak self] (kind: String, code: String, revision: String?) in self?.reportIssue(kind: kind, code: code, revision: revision) }
+        }
         // SDK 4.0.5 (38.8): `resume_ms` runs from here, the Client's creation
         updater.createdMs.withLock { $0 = ModelUpdater.nowMs() }
         // SDK 4.0.5 (ATTEST_40.md 40.2 item 4): the background's attestation and lease before any model is on the device
@@ -880,9 +887,9 @@ final class QuranLabCloud: Sendable {
 
     /// A failure of a background call the app is not told of (24.1 item 2: the config, registration, the token, a
     /// telemetry report): code `none`, never a plain network failure. A model call it makes fail is its own report,
-    /// with the code the app got (24.1, f209443: the two have their own signatures).
+    /// with the code the app got (24.1: the two have their own signatures).
     func noteSilent(_ cause: ErrorCause) {
-        guard cause.reason != "network" else { return }
+        guard !ErrorRules.noAnswer.contains(cause.reason) else { return }
         errorOccurred(cause, code: "none")
     }
 
@@ -974,6 +981,31 @@ final class QuranLabCloud: Sendable {
                            os_version: DeviceContext.osVersionString, device_class: DeviceContext.deviceClass,
                            backend: backend?.telemetryName, revision: rev?.isEmpty == false ? rev : nil,
                            kind: kind, code: String(code.filter { $0.isLetter || $0.isNumber || "_.:-".contains($0) }.prefix(64)))
+    }
+
+    /// SDK 4.1.0: the named reference pack's gzip from the `models` hosts: its path on the Client's
+    /// model host first, then the role's other hosts in their order, each asked when one answers anything but the pack's
+    /// bytes (a 404 included: a standby may not hold it yet). Public: no key, no token; never a redirect.
+    func referencePackBytes(_ p: ReferencePack) async throws -> Data {
+        // the hosts asked one by one (the Client's model host, then the `models` role's in their order), no hedge and
+        // no model file's telemetry; a 404 is "not here" (not the role's failover, where a 404 with a JSON error would
+        // end it, its hedge would ask a second host for the whole file after 1.5 s, and it would count as a model file)
+        var hosts: [URL] = []
+        if let o = Endpoints.origin(of: ModelHost.manifestBase(explicit: options.cdnURL)) { hosts.append(o) }
+        for h in http.endpoints?.order(.models, at: Date()).hosts ?? [] where !hosts.contains(h) { hosts.append(h) }
+        let http = self.http
+        return try await ReferencePacks.download(hosts: hosts, path: p.path, gzSize: p.gzSize, check: { (d: Data) -> Bool in
+            ReferencePacks.sha256(d) == p.gzSHA256
+        }, send: { (r: URLRequest) async throws(CloudError) -> HTTPClient.Response in try await http.once(r, limited: true) })
+    }
+
+    /// SDK 4.1.0: an issue of the SDK's own that no error makes (kind and code only, with a build's version), queued and
+    /// sent shortly after, off the caller's path; `flags.issues: false` sends none (24.5).
+    func reportIssue(kind: String, code: String, revision: String?) {
+        guard options.issueReports, config.current?.flags.issues ?? true else { return }
+        issues.add(Self.issue(kind: kind, code: code, app: app, backend: nil, revision: revision))
+        guard key != nil else { return }
+        Task.detached(priority: .utility) { [self] in _ = await sendIssues() }
     }
 
     /// Queues an issue report (kind, code, backend, revision, device class, OS and SDK version only; never a message)
@@ -1081,6 +1113,8 @@ final class QuranLabCloud: Sendable {
     /// goes on with it).
     func resumeOwed() async {
         guard key != nil, !isStopped else { return }
+        // SDK 4.1.0: the sentinels a death left, before any other work of the update
+        updater.sentinelsAtStart()
         if gate.unreadable != nil { return }
         if gate.stop != nil || gate.removalOwed {
             _ = gate.removeOwedModels()
@@ -1173,8 +1207,8 @@ final class QuranLabCloud: Sendable {
         // (model_incompatible). The config is asked for now, and when it names another build, that build is installed
         // in this same call.
         // Tried before (4.0.0 to 4.0.4): the call failed with model_incompatible, and the next call, after the launch's
-        // own config request, installed the right build (Apple 4.0.2, 2026-11-24: one failed `model()` for about a
-        // quarter of the installs that came from 3.1.4).
+        // own config request, installed the right build (one failed `model()` for many of the installs that came from
+        // 3.1.4).
         if case .failed(.modelIncompatible(_)) = outcome {
             _ = await refreshConfig()
             if let fresh = targetRevision(id), fresh != target {

@@ -48,7 +48,7 @@ import Foundation
 /// device kept serving a refused key for ever.
 final class ModelGate: Sendable {
     /// The reasons that stop a model on the device: the whole list, in this one place (the vector's
-    /// `stop_reasons`; the server's list of 2026-11-12).
+    /// `stop_reasons`; the server's list).
     static let stopReasons: Set<String> = [
         "key_revoked", "key_unknown", "app_not_allowed", "origin_not_allowed", "key_type_mismatch", "app_blocked", "developer_not_approved",
     ]

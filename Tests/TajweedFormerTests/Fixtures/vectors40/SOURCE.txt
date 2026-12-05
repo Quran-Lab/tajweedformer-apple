@@ -1,2 +1,77 @@
-Copied from quranlab-contract branch sdk-4.0.0-protected, sdk_4.0.0/vectors/ (test keys only): commit 7ee6ff4; piece.json from 0a4dcba; piece_order.json from c7f6e9b (spec fix 16, its four `sequences`); share_ask.json from c7f6e9b (section 20, made at a046e93), the others unchanged there; takes_join_40.json from 588722c (section 23, made by sharing_vectors/make_takes_join.py --sdk40). errors_40.json from 7f097b9, the same bytes at 564c144 (section 24, error reports: the code cases of rules 3 and 3a, the grace's 3, 503 lease_unavailable's 2, section 28's 3 failover cases and the Core open's 4, 73 in all, and core_open; made by tools/errors40.py --write, checked with --check). endpoints_40.json from 564c144 (section 28 final, a fourth host per role: hosts, config_lists, bases, answers, requests, attempts, downloads, first_manifest; made by tools/endpoints40.py --write; SHA-256 7b992c7035e97acf9516b5a18250683dff215c9f4b10bf03211dd3200d7e5950). SDK 4.0.2 (quranlab-contract branch sdk-4.0.2, commit adca6f6): errors_40.json again (24.13, its `causes` appended), no_wait_40.json (section 33, made by tools/nowait40.py --write) and share_write_40.json (section 29), byte copies. steering_40.json from 3c79fdb (section 34, STEERING_40.md; its `telemetry` cases are 34.6, 34.9.1 and 34.9.7, 36 in all, and `hosts_send` is 34.9.2 to 34.9.4, 8 cases; `hedge` unchanged; SHA-256 9beff81492067a5e4546612e1bf7c20f8af4a30b36b3c26be76fe0b285ab915a), a byte copy. SDK 4.0.5 (quranlab-contract branch sdk-4.0.5-smart-download, commit 0db5587): split_40.json (section 35, SPLIT_40.md, two hosts for one model file; 25 cases, steal_waits_for_warmup added and the 24 earlier ones unchanged; made by tools/split40.py --write, checked with --check; SHA-256 12b73c089b5d8f292d77871fda54d71146c895cf2633833199abef46acce69bd), a byte copy. api_40.json from a8f6a82 (merged at 222c408; section 37, API_40.md: routes 18, classes 21, buckets, telemetry, sends 14 with 37.4's idle install, points, the apx points without a country since b8a4ee4; made by tools/api40.py --write, checked with --check; SHA-256 3e3aba69cae90776577a4c8d98064caac82331af77cb380cfcdd5d220404119f), a byte copy. continuity_40.json from 9fa3085 (section 38, CONTINUITY_40.md, downloads that survive the app: relaunch 23, leave 6, answer 9, lease 12, record 9, telemetry 11, resume_ms_buckets 12; made by tools/continuity40.py --write, checked with --check; SHA-256 2a17a418b993d54a692e7725e36ca74bf46f3db6715bcb1e09da21ee8663df5f), a byte copy. errors_40.json from 1804140 (ERRORS_40 24.14, lease_attestation_required: its `words` 8 and two `causes` appended at 3ca913b, 17; the iOS case's fix names the Simulator first at 1804140; made by tools/errors40.py --write, checked with --check; SHA-256 6144b2d26d69407978c7825463fcc5f843a86463c9a3a4ab9fe7f5c2656dec26), a byte copy. SDK 4.0.5 (quranlab-contract branch attest-reliable-405, commit 062689b, section 40, ATTEST_40.md): attest_40.json (checks 41, core_accept 49, lease_answers 23, challenges 4, tokens 6, certificates 4, files 9, classify 32, background 19, in_call 13, named 7, renew 5, chains 6, plans 8, upgrades 6; made by tools/attest40.py --write, checked with --check; SHA-256 b08bc20b0b609e3fd9c58c59e92190836c914ceb8260ea98d5bd19b186d9c051; errors_40.json is f9e74b9's, unchanged there) and errors_40.json again (40.5 and 40.6 appended: bodies with chain 10, codes 6, causes 2, reasons with invalid_answer for attest and lease; made by tools/errors40.py --write, checked with --check; SHA-256 8f6c8c91fce68186a584bc59d08708b49aff5d8f08ceda62c5fca9e43bda2b3a), byte copies. SDK 4.0.5 (quranlab-core branch clock-anchor, commit e9f498a, docs/spec-fixes/vectors, spec fix 17; not yet in the contract's vectors): clock_anchor.json (time: accept 3, refuse 17; record 4; proof3; the contract's test signer; SHA-256 a6b9f2b5948fdc0203c9dcbd1865aa5e15874689ea3f3fba6d425faa253b97a5), a byte copy, for LeaseTimeCoreTests. grace_17.json: quranlab-core's docs/spec-fixes/vectors/grace.json at e9f498a (spec fix 17: the two reboot sequences changed, the other 13 and the 3 override_leases the contract's; SHA-256 45c348658b58072b5580e674cdb9d6cb76d7505bea953020c732eaafcfbc1f43), a byte copy, for GraceSequenceTests on a Core of spec fix 17.
-SDK 4.0.5 (quranlab-contract branch promo-not-now, commit b18e059, ACCEL_40.md 21.7): accel_40.json (its not_now block: keys locked and background in that order, from 4.0.5, again_max 3, p2 doubles 15 and 16, 15 cases with the SDK version of their body, the field refused or the two p2 doubles; made by tools/accel40.py; SHA-256 97453096bd8199f8a17ca8668fc12a8f9ed6374912e0caef426f64ecc488d162), a byte copy, for NotNowBodyTests.
+The contract's vectors for SDK 4.0 and 4.1 (test keys only). Each file is a byte copy of the contract's
+sdk_4.0.0/vectors/<name> unless its entry says otherwise. SDK 4.1.0 pins contract release-4.1.0 bee56c8, 1.23.6. Each
+entry gives the contract section, the contract release that holds the same bytes, the copy's SHA-256 and its cases.
+
+The same bytes in contract release 4.0.5 (1.22.4) and contract release 4.1.0 (1.23.6):
+- container.json: PROTECTED_MODEL.md 18.2, the encrypted container.
+  SHA-256 2011367fa90d7fbfb82e74875a1e7b083bc9fb87eeb749c05ff6fee2cfd5f6ba.
+- manifest_40.json: PROTECTED_MODEL.md 18.2.5, the signed manifest.
+  SHA-256 148e29a29df0616bd3f7741bf7bf1ab87253b97f1a6e9e16843d4eadc61e8132.
+- lease.json: PROTECTED_MODEL.md 18.4.6, the binary lease.
+  SHA-256 be412c2db9692538c38d7f18a2348804f2c5b5719c24c46aaefc5a2bab532bd4.
+- refusal_signed.json: PROTECTED_MODEL.md 18.4.10, refusals.
+  SHA-256 52ff4fa9f0bd23c9456dd146cf8f911a8e718d556a61ebe8b305356f89c74bd4.
+- piece.json: PROTECTED_MODEL.md 18.6.7, 18.4.4 and 18.4.5, the weekly data piece.
+  SHA-256 b0a5ceb17b6cb758804541660f25d327494e985e638276baae4cd6cd084439ef.
+- piece_order.json: PROTECTED_MODEL.md 18.6.7, 18.4.5 and 18.5.2 (spec fix 16, its four `sequences`).
+  SHA-256 3d8afc84d55f3209cf1ff215bf9f1e7d6fa3833c2e61f16d4aea85bc162be77f.
+- share_ask.json: SHARE_ASK_40.md section 20, when the SDK asks a learner to share.
+  SHA-256 797f8a0a11b7d3004560b242ed2521abe652adb8df8892f47bc919d1651a75b2.
+- takes_join_40.json: SHARE_JOIN_40.md section 23, back-to-back takes.
+  SHA-256 4728542b6b20e367e9ef89a7e75051939ae3496d352098fb1792927095231fa2.
+- share_write_40.json: SHARE_WRITE_40.md section 29 (SDK 4.0.2), a write that fails during a shared recording.
+  SHA-256 c2a97ece2f02abbb93830a30035893ace4fa02d954631282d23962a662b93d67.
+- no_wait_40.json: NO_WAIT_40.md section 33 (SDK 4.0.2), nothing waits for Wi-Fi.
+  SHA-256 55031b59c0d4680485d2bff8718c681fc91df4558b35260922554f92f20a15e7.
+- steering_40.json: STEERING_40.md section 34; its `telemetry` cases are 34.6, 34.9.1 and 34.9.7, 36 in all, and
+  `hosts_send` is 34.9.2 to 34.9.4, 8 cases; `hedge` unchanged.
+  SHA-256 9beff81492067a5e4546612e1bf7c20f8af4a30b36b3c26be76fe0b285ab915a.
+- split_40.json: SPLIT_40.md section 35 (SDK 4.0.5), two hosts for one model file; 25 cases, steal_waits_for_warmup
+  added and the 24 earlier ones unchanged.
+  SHA-256 12b73c089b5d8f292d77871fda54d71146c895cf2633833199abef46acce69bd.
+- api_40.json: API_40.md section 37 (SDK 4.0.5): routes 18, classes 21, buckets, telemetry, sends 14 with 37.4's idle
+  install, points, the apx points without a country.
+  SHA-256 3e3aba69cae90776577a4c8d98064caac82331af77cb380cfcdd5d220404119f.
+- continuity_40.json: CONTINUITY_40.md section 38 (SDK 4.0.5), downloads that survive the app: relaunch 23, leave 6,
+  answer 9, lease 12, record 9, telemetry 11, resume_ms_buckets 12.
+  SHA-256 2a17a418b993d54a692e7725e36ca74bf46f3db6715bcb1e09da21ee8663df5f.
+- attest_40.json: ATTEST_40.md section 40 (SDK 4.0.5): checks 41, core_accept 49, lease_answers 23, challenges 4,
+  tokens 6, certificates 4, files 9, classify 32, background 19, in_call 13, named 7, renew 5, chains 6, plans 8,
+  upgrades 6. SHA-256 b08bc20b0b609e3fd9c58c59e92190836c914ceb8260ea98d5bd19b186d9c051.
+- accel_40.json: ACCEL_40.md 21.7 (SDK 4.0.5), for NotNowBodyTests: its not_now block (keys locked and background in
+  that order, from 4.0.5, again_max 3, p2 doubles 15 and 16), 15 cases with the SDK version of their body, the field
+  refused or the two p2 doubles. SHA-256 97453096bd8199f8a17ca8668fc12a8f9ed6374912e0caef426f64ecc488d162.
+
+Contract release 4.1.0 (1.23.6):
+- clock.json: PROTECTED_MODEL.md 18.4.7, expiry, refresh and the clock (spec fix 17 forms).
+  SHA-256 7a523a581011e4b690aca4ce8a900ab4952b0aa9fc7f95ac0648cbf67f6e21ce.
+- grace.json: PROTECTED_MODEL.md 18.4.7.1, grace when Quran Lab cannot be reached: 3 `override_leases`, 15
+  `sequences` (spec fix 17: the two reboot sequences changed; the same bytes as grace_17.json).
+  SHA-256 45c348658b58072b5580e674cdb9d6cb76d7505bea953020c732eaafcfbc1f43.
+- errors_40.json: ERRORS_40.md section 24, error reports, with ATTEST_40.md 40.5 and 40.6 and ENDPOINTS_40.md 28.12:
+  codes 87 (28.12's connect_timeout among them, the same code as network), telemetry 14, core_open, causes, words.
+  SHA-256 e756fd6c2dc2bda0ebc95a7457d53e4cd13272303fa8536d73acc8c45bc61b49.
+- endpoints_40.json: ENDPOINTS_40.md section 28, endpoint sets and failover, a fourth host per role, with 28.12's
+  hedged connect cases. SHA-256 10abff4c1886e17aa1c6418590701122a359e72cbb3d6fa05e25b4f82414934f.
+- install_cert.json: PROTECTED_MODEL.md 18.4.3, 18.4.7 and 18.4.8, the install certificate and the lease classes.
+  SHA-256 7f1edebf3b4ec22f7784c87393cd4673ec8864bb3ee7df27bc3afcda6a87798c.
+- clock_anchor.json, for LeaseTimeCoreTests: PROTECTED_MODEL.md spec fix 17, the server's signed time and the Core's
+  clock record (18.4.7.4): time: accept and refuse cases, record, proof3; the contract's test signer.
+  SHA-256 3a7ea4f381aa576cdff59a40962da840ac3769f4ecd6c8cb9cf7942ae8c3e990.
+- grace_17.json, for GraceSequenceTests on a Core of spec fix 17: release 4.1.0's sdk_4.0.0/vectors/grace.json (spec
+  fix 17: the two reboot sequences changed, the other 13 and the 3 override_leases as in grace.json).
+  SHA-256 45c348658b58072b5580e674cdb9d6cb76d7505bea953020c732eaafcfbc1f43.
+- per_ayah_40.json, for PerAyahTests: ANALYTICS_40.md 22.7, the recited count of each ayah: cases 18, server accepted
+  3 and refused 15, points 3. SHA-256 c615d8de28c503e555b0ccde8cc129f941a1954461f561e6cda236e782918b22. Not
+  vectors30/ayah_counts.json, which is the ayahs per surah.
+- update_outcomes_44.json, for UpdateOutcomesTests: UPDATE_41.md section 44, which failures of a new build's trial
+  are the build's: cases 71: passed 2, failed 8, not now 61; Core statuses and details from the Core 4.1.0 qlcore.h.
+  SHA-256 5e081242fe014ee92c2ed6d557d14e700e80c78a239c7ebae1787e4d371cc093.
+- Fixtures/reference43/, for ReferenceFullTests: REFERENCE_FULL.md section 43, the contract's
+  sdk_4.0.0/reference_vectors/ copied whole and byte for byte: 41 vector records, index.json, table.zfx of 24,476
+  bytes, SHA-256 c421c943bb906f0e03e6e690f494b7b085ee8d2fb7597574fe88ebe28680c9ec.
+
+Made for these tests, not copied:
+- grace_seq.json: the lease bytes of grace.json's 15 sequences, made by the C SDK's grace generator from the
+  contract's test keys (lease.json's install, the test release 4.0.0-c1's K_core, the test signer).
+  SHA-256 0938bb9b4aa06c7d273357675ca953320f7d62c5245371e47e6d2044f155192e.

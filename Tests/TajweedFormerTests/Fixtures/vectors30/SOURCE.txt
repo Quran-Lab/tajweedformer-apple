@@ -1,0 +1,4 @@
+The contract's vectors for SDK 3.0 that these tests still read (test keys only). Each file is a byte copy of the
+contract's sdk_3.0.0/vectors/<name>, the bytes of contract release-4.1.0 bee56c8, 1.23.6, which SDK 4.1.0 pins.
+- model_gate.json: the model gate's stop statuses (StopStatusTests).
+  SHA-256 41c9cc3919130e286ae94daa994af73382932605360aec8e7849360968ab1808.

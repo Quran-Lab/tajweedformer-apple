@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.5, the developer report of 2026-11-23 (items 2 and 3) at the level they are decided: which engines run the
+/// SDK 4.0.5, items 2 and 3 of a developer report at the level they are decided: which engines run the
 /// Neural Engine's promotion and load a build, what `model.backend`'s stage reads while a build loads, and that a build
 /// stays warm while the Model holds its controller (an options change keeps it).
 final class AcceleratorChoiceTests: XCTestCase {
@@ -63,7 +63,7 @@ final class AcceleratorChoiceTests: XCTestCase {
     }
 }
 
-/// SDK 4.0.5 (plan A2): the Client opens the API's connection while it starts: one `GET /v1/health` to the api role's
+/// SDK 4.0.5: the Client opens the API's connection while it starts: one `GET /v1/health` to the api role's
 /// first host, sent on the Client's own session without waiting, so the launch's first call finds the connection open.
 /// A Client without a key sends nothing.
 final class PreconnectTests: XCTestCase {

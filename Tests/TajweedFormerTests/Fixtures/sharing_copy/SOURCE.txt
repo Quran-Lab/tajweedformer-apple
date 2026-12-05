@@ -1,1 +1,4 @@
-card_2026-11-15.json: copied byte for byte from quranlab-contract branch sdk-4.0.0-protected, sharing_copy/translations/card_2026-11-15.json at 3b87957 (copy deck 2026-11-15.1: the re-ask card's reviewed translations; SharingDeckTests compares every bundled deck's card lines with it).
+card_2026-11-15.json: the re-ask card's reviewed translations (copy deck 2026-11-15.1, SHARE_ASK_40.md 20.7), a byte
+copy of the contract's sharing_copy/translations/card_2026-11-15.json, the same bytes in contract release 4.0.5 (1.22.4)
+and contract release 4.1.0 (1.23.6). SHA-256 b8d31cc6707c26d9a36072172451de4b7a2e36a0192a6fc5428bc06ee81ecd6e.
+SharingDeckTests compares every bundled deck's card lines with it.

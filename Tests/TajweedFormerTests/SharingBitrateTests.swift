@@ -299,7 +299,7 @@ final class SharingBitrateTests: XCTestCase {
         try feed(40)   // segment 3 still at 96k; its upload is the third success in a row
         XCTAssertEqual(bitrates(), [192_000, 96_000, 96_000])
         await cloud.outbox.drain(ignoringBackoff: true)
-        try await waitUntil("segment 3 in R2") { server.segments(capture.id).count == 3 }
+        try await waitUntil("segment 3 in storage") { server.segments(capture.id).count == 3 }
         XCTAssertEqual(ladder.bitrate, 192_000, "three successes with nothing waiting: one rung up")
 
         try feed(1)

@@ -66,7 +66,7 @@ extension ErrorCause {
         }
         if status == 429 { return ErrorCause(stage: stage, reason: "rate_limited", httpStatus: 429, errorCode: named) }
         // a 403 lease_integrity_failed (18.4.10, at the attest or the lease): integrity_failed, its error_code the
-        // check the answer names (ERRORS_40 24.3, 69326fb; `reason` carries it, HTTPClient.reason)
+        // check the answer names (ERRORS_40 24.3; `reason` carries it, HTTPClient.reason)
         if status == 403, named == "lease_integrity_failed" {
             return ErrorCause(stage: stage, reason: "integrity_failed", httpStatus: 403, errorCode: reason ?? "lease_integrity_failed")
         }
@@ -81,7 +81,7 @@ extension ErrorCause {
         return ErrorCause(stage: stage, reason: "http", httpStatus: known, errorCode: named)
     }
 
-    /// The `error_code` of a `403 lease_integrity_failed` (ERRORS_40 24.3, contract 69326fb): the answer's `why`, then
+    /// The `error_code` of a `403 lease_integrity_failed` (ERRORS_40 24.3): the answer's `why`, then
     /// `:` and its `check` when it names one (`verdict:boot`, `verdict:digest`, `verdict:recorded`, `downgrade`,
     /// `core`), a token of 24.2; `why` alone when the two would pass 32 characters or `check` is not a token;
     /// `lease_integrity_failed` when the answer names no `why` (or one that is not a token).
@@ -151,8 +151,8 @@ extension ErrorCause {
             return ErrorCause(stage: "audio", reason: why.hasPrefix(TajweedError.deniedMark) ? "permission_denied" : "unavailable")
         case .neuralEngineUnavailable: return ErrorCause(stage: "accelerator", reason: "unavailable")
         case .engineFailed(let code, _):
-            // the Core's status by its name (`busy`, `nomem`, `engine`, `arg`), so a report tells them apart (Gate C,
-            // 2026-11-20); out of memory is `memory` where the stage has it (24.3: model_open, session)
+            // the Core's status by its name (`busy`, `nomem`, `engine`, `arg`), so a report tells them apart;
+            // out of memory is `memory` where the stage has it (24.3: model_open, session)
             let at = stage ?? "session"
             let memory = code == QLC_E_NOMEM && (at == "model_open" || at == "session")
             return ErrorCause(stage: at, reason: at == "accelerator" ? "load" : (memory ? "memory" : "engine"),

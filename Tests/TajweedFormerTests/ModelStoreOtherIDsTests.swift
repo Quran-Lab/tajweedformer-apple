@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// After a move to another model id, the old id's files leave the store (SDK 4.0.1; 3.0.2's rule, 124b335, in 4.0's
+/// After a move to another model id, the old id's files leave the store (SDK 4.0.1; 3.0.2's rule, in 4.0's
 /// store of protected builds): once a model of id X is installed and the one in use, the store folders of every
 /// other model id are removed, and nothing else. One test per rule:
 /// - only folders of the SDK's own model store that are model folders, never other files or folders, and never the
@@ -272,5 +272,48 @@ final class ModelStoreOtherIDsTests: XCTestCase {
         let outcome = await cloud.install(Self.other, context: nil, activate: true)
         if case .installed = outcome { XCTFail("the install was to fail") }
         XCTAssertEqual(snapshot(s.base(.v4_0)), before, "the old id is whole")
+    }
+    /// With no Client (no Core to try it), a pending revision stays pending; it never becomes current untried.
+    func testAPendingRevisionWithoutAClientStaysPending() async throws {
+        QuranLab.configure(key: nil, options: .init(cloud: nil), cloud: nil)
+        let storage = Fixtures.storage()
+        let s = store(storage)
+        try revision(s, .v4_0, "rev-a", "current")
+        try revision(s, .v4_0, "rev-b", "pending")
+        await s.activatePendingAfterTrial(.v4_0)
+        XCTAssertEqual(s.currentRevision(.v4_0), "rev-a")
+        XCTAssertEqual(s.pendingRevision(.v4_0), "rev-b")
+    }
+
+    /// SDK 4.1.0: the record of a build that failed its trial open (`models/trial-failed.json`) is a file of the store,
+    /// never taken for a model id's folder: another id's removal leaves it, and it holds a build per model id. A pending
+    /// revision that is not taken goes with its folder (not the current or previous one's) and is remembered.
+    func testTheTrialFailedRecordStaysAndAPendingRevisionNotTakenGoes() throws {
+        let storage = Fixtures.storage()
+        let s = store(storage)
+        try revision(s, .v4_0, "rev-a", "current")
+        let pending = try revision(s, .v4_0, "rev-b", "pending")
+        try revision(s, Self.other, "rev-x", "current")
+        s.setTrialFailed(Self.other, build: "c0ffee")
+        XCTAssertEqual(s.trialFailed(Self.other), "c0ffee")
+        XCTAssertNil(s.trialFailed(.v4_0))
+        s.removeOtherModels(inUse: try folder(s, .v4_0, "rev-a"))
+        XCTAssertTrue(fm.fileExists(atPath: s.root.appendingPathComponent("trial-failed.json").path), "a file of the store, left alone")
+        XCTAssertFalse(fm.fileExists(atPath: s.base(Self.other).path), "the other id's folder went")
+        // contract 44.4, Failed item 3: the record holds the build, the stage, the code, the day and when it was reported
+        XCTAssertFalse(s.dropPending(.v4_0, build: "beef"), "only the pending revision of that build goes")
+        XCTAssertTrue(s.dropPending(.v4_0, build: "rev-b"))
+        XCTAssertTrue(s.recordFailed(.v4_0, build: "rev-b", code: "trial:open:file:14"))
+        XCTAssertNil(s.pendingRevision(.v4_0))
+        XCTAssertFalse(fm.fileExists(atPath: pending.path), "the pending revision's folder went")
+        XCTAssertEqual(s.currentRevision(.v4_0), "rev-a")
+        XCTAssertEqual(s.trialFailed(.v4_0), "rev-b")
+        let f = try XCTUnwrap(s.failedBuild(.v4_0))
+        XCTAssertEqual([f.stage, f.code, f.day], ["open", "trial:open:file:14", Day.string()])
+        XCTAssertEqual(f.reported, Day.string())
+        XCTAssertFalse(s.recordFailed(.v4_0, build: "rev-b", code: "trial:open:file:14"), "reported once per build")
+        s.setTrialFailed(.v4_0, build: nil)
+        s.setTrialFailed(Self.other, build: nil)
+        XCTAssertFalse(fm.fileExists(atPath: s.root.appendingPathComponent("trial-failed.json").path), "no record left: no file")
     }
 }

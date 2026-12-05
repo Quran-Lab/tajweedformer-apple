@@ -113,6 +113,8 @@ public final class TajweedClient: Sendable {
         }
         guard first else { return }
         held.withLock { $0 = nil }
+        // SDK 4.1.0 (ANALYTICS_40 22.8 item 1): the Client's close ends the report window of the take that waits
+        RecitedDecision.clientClosed()
         QuranLab.cloud?.analytics.closeSession()
         QuranLab.shutdown()
         Self.live.withLock { (current: inout UUID?) in
@@ -159,7 +161,21 @@ public final class TajweedClient: Sendable {
         // 4.0.1: the files of the model this Client opens stay until the Model holds them (ModelsInUse)
         let opening = UUID()
         defer { ModelsInUse.release(opening) }
-        let folder = try await install(progress: nil, opening: opening)
+        let installed = try await install(progress: nil, opening: opening)
+        // 44.7 item 3: one 10 s for every wait of the open (its lease's, its warm-up's, the wait for an update's window)
+        return try await ProtectedRuntime.appCall { () async throws(TajweedError) -> TajweedModel in
+            try await openInstalled(installed, opening: opening)
+        }
+    }
+
+    private func openInstalled(_ installed: ModelFolder, opening: UUID) async throws(TajweedError) -> TajweedModel {
+        var folder = installed
+        // 44.5 item 1 (1.23.3): a build in use that cannot be leased waits for an update's window (never ends it), and the
+        // build current after it opens: its lease is asked only when it is still the current build
+        if let runtime = ProtectedRuntime.current.withLock({ $0 }), runtime.cannotBeLeased(folder.manifest) {
+            await runtime.waitForWindows(otherThan: folder.manifest)
+            folder = try await install(progress: nil, opening: opening)
+        }
         try await Self.lease(folder)
         let model = TajweedModel(folder, client: self)
         // from here the Client holds an open Model: a refusal that arrives now leaves its files until it is closed
@@ -168,7 +184,7 @@ public final class TajweedClient: Sendable {
         do throws(TajweedError) {
             try await model.warm()
         } catch {
-            // 4.0.1 (Gate C, 2026-11-20): a Model whose warm-up failed after the Core opened it is closed, never left
+            // SDK 4.0.1: a Model whose warm-up failed after the Core opened it is closed, never left
             // open with no owner (the Core holds one open model at a time: the next model() must not find it busy)
             await model.discard(closingCore: held.withLock { $0 }?.folder.directory != folder.directory)
             gate?.modelOpen(false)
@@ -187,7 +203,8 @@ public final class TajweedClient: Sendable {
             throw TajweedError(.needsConnection, cause: ErrorCause(stage: "lease", reason: "network"), onDevice: .complete)
         }
         do throws(RecognizerError) {
-            _ = try await runtime.ensureLease(folder.manifest)
+            // 44.7 item 3: one 10 s for every wait of the open's lease
+            _ = try await ProtectedRuntime.appCall { () async throws(RecognizerError) -> LeaseRecord in try await runtime.ensureLease(folder.manifest) }
             runtime.refreshIfDue(folder)
         } catch {
             let cause = ErrorCause.lease(error, runtime: runtime)
@@ -298,7 +315,7 @@ public final class TajweedClient: Sendable {
             // error, as on a first install (needs_connection offline, download_failed with what answered).
             // Tried before (4.0.0 to 4.0.4): that folder's own error was the call's whenever the install could not
             // finish now (no network, no config yet, a cut download): model_incompatible, "not an encrypted build",
-            // with stage model_open (Apple 4.0.2 and 4.0.3, 11-24 and 11-25: 9 installs of two apps).
+            // with stage model_open.
             if case .modelIncompatible(let why) = error {
                 local = .modelMissing("the model on this device does not run on this SDK (\(why))")
             } else {

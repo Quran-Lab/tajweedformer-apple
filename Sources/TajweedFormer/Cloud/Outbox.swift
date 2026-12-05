@@ -1,10 +1,10 @@
 import Foundation
 
-/// The shared sessions on their way to R2. Each session is a folder `<storage>/outbox/<id>/`
+/// The shared sessions on their way to Quran Lab's storage. Each session is a folder `<storage>/outbox/<id>/`
 /// (excluded from backups) the capture fills while the session runs (see `ShareFiles`); the
 /// outbox starts the upload once the first segment is closed, and PUTs every closed segment
-/// straight to R2, each to its own presigned URL (the Worker hands them out in batches of 20; the
-/// outbox asks for the next batch when 5 unused URLs remain, and for fresh ones when R2 answers 403
+/// straight to storage, each to its own presigned URL (the server hands them out in batches of 20; the
+/// outbox asks for the next batch when 5 unused URLs remain, and for fresh ones when storage answers 403
 /// to an expired URL). Nothing else is sent: the server
 /// reads the session's state from the audio (the last page of a finished session ends the
 /// stream). Uploads go whenever
@@ -53,7 +53,7 @@ actor ContributionOutbox {
         var started = false
         /// Presigned PUT URLs for segments not uploaded yet (optional: items of older builds lack it).
         var urls: [ContributionClient.SegmentURL]?
-        /// "seg-00001.opus", ... in R2 (the local file names: "seg-00001.oga", ... for a FLAC recording, 4.0).
+        /// "seg-00001.opus", ... in storage (the local file names: "seg-00001.oga", ... for a FLAC recording, 4.0).
         var uploaded: Set<String> = []
         var failCode: String?
         var failMessage: String?
@@ -633,7 +633,7 @@ actor ContributionOutbox {
             }
         }
         // while the session runs: the next batch once 5 unused URLs remain, so a segment that closes
-        // never waits for a Worker call
+        // never waits for an uploads call
         if end == nil, let last = rec.urls?.map(\.n).max(), last - (markers.last?.n ?? 0) <= 5 {
             guard await fetchURLs(id, from: last + 1, token: token) else { return !isOffline(id) }
         }
@@ -760,7 +760,7 @@ actor ContributionOutbox {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?[key] as? String
     }
 
-    /// A Worker call that answers with URLs; nil when it did not (the item is retried or failed).
+    /// An uploads call that answers with URLs; nil when it did not (the item is retried or failed).
     private func call(_ id: String, _ request: URLRequest) async -> [ContributionClient.SegmentURL]? {
         guard let r = await send(id, request) else { return nil }
         if let u = ContributionClient.urls(r, id: id) { return u }
@@ -794,7 +794,7 @@ actor ContributionOutbox {
         return by.values.sorted { $0.n < $1.n }
     }
 
-    /// A Worker call: the response on 2xx; otherwise the item is retried or failed and nil comes back.
+    /// An uploads call: the response on 2xx; otherwise the item is retried or failed and nil comes back.
     private func send(_ id: String, _ request: URLRequest) async -> HTTPClient.Response? {
         guard let sent = await transmit(id, "call", request) else {
             // stopped: the pass leaves (as when offline), and nothing is written for the item
@@ -854,8 +854,8 @@ actor ContributionOutbox {
             return true
         case .success(let resp):
             if resp.status >= 500 || resp.status == 408 { ladder.uploadFailed() }
-            // 403: the URL expired (R2: "Request has expired") or its signature is no longer valid
-            // (the Worker's R2 key was rotated): fresh URLs from the same segment, and again
+            // 403: the URL expired (storage: "Request has expired") or its signature is no longer valid
+            // (the server's signing key was rotated): fresh URLs from the same segment, and again
             rec.attempts += 1
             if resp.status == 403 { rec.urls?.removeAll { name.hasPrefix(ShareFiles.name($0.n) + ".") } }
             save(rec)
@@ -889,7 +889,7 @@ actor ContributionOutbox {
         inFlight = inFlight.intersection(running)
     }
 
-    /// 28.11 item 4: an answer of the uploads route (a Worker call or a segment's PUT): a 429 is one more in the row,
+    /// 28.11 item 4: an answer of the uploads route (an uploads call or a segment's PUT): a 429 is one more in the row,
     /// whose wait is the larger of its `Retry-After` (300 s without one) and the doubled one, at most 3600 s; an accepted
     /// answer ends the row.
     private func uploadsAnswered(_ resp: HTTPClient.Response) {

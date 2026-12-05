@@ -3,8 +3,8 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0 shared recordings (SHARING_40.md section 19) against the contract's vectors (quranlab-contract
-/// sdk_4.0.0/vectors/sharing40 at c7f6e9b, copied into Fixtures/sharing40): the Ogg FLAC encoder and muxer byte for byte
+/// SDK 4.0 shared recordings (SHARING_40.md section 19) against the contract's vectors
+/// (sdk_4.0.0/vectors/sharing40, copied into Fixtures/sharing40): the Ogg FLAC encoder and muxer byte for byte
 /// (flac16k/, flac_cases.json), the float conversion (pcm16.json), the device model (device_model.json) and the start
 /// body (upload_start.json); then the form a recording takes through the real capture, the outbox and the stub server,
 /// and the recovery of a FLAC recording the app was killed in.
@@ -36,7 +36,7 @@ final class Sharing40Tests: XCTestCase {
         return sha(d)
     }
 
-    /// `tools/sharing40.py` `test_signal`: integer-only test audio, the same in every language (the rate does not
+    /// The contract generator's `test_signal`: integer-only test audio, the same in every language (the rate does not
     /// change it).
     static func testSignal(_ n: Int, seed: Int) -> [Int16] {
         var out: [Int16] = []
@@ -71,7 +71,7 @@ final class Sharing40Tests: XCTestCase {
         return out
     }
 
-    /// `tools/sharing40.py` `case_pcm`: the two cases given by a formula, else `test_signal`.
+    /// The contract generator's `case_pcm`: the two cases given by a formula, else `test_signal`.
     static func casePCM(_ name: String, n: Int, seed: Int?) throws -> [Int16] {
         if name == "r88200_wasted" {
             return (0..<n).map { (i: Int) -> Int16 in Int16(i < 6000 ? ((i * 12) % 4000 - 2000) * 4 : -4096) }
@@ -331,7 +331,7 @@ final class Sharing40Tests: XCTestCase {
             var audio = try XCTUnwrap(want["audio"] as? [String: Any])
             if audio["input_sample_rate"] == nil { audio["input_sample_rate"] = audio["sample_rate"] }
             XCTAssertEqual(mine["audio"] as? NSDictionary, NSDictionary(dictionary: audio), name)
-            // the vector's bodies were made by a 4.0.0 SDK: the SDK names its own version (4.0.1 from this branch)
+            // the vector's bodies were made by a 4.0.0 SDK: the SDK names its own version (4.0.1 and later)
             var decode = try XCTUnwrap(want["decode"] as? [String: Any])
             if decode["sdk_version"] != nil { decode["sdk_version"] = SDKInfo.version }
             XCTAssertEqual(mine["decode"] as? NSDictionary, NSDictionary(dictionary: decode), name)

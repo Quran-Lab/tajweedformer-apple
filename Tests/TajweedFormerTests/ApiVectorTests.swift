@@ -65,7 +65,7 @@ final class ApiVectorTests: XCTestCase {
     func testSends() async throws {
         AnalyticsStore.sendsApiCounts.withLock { $0 = true }
         let cases = try XCTUnwrap(try Self.vectors()["sends"] as? [[String: Any]])
-        // 14 at 222c408: the five of 37.4's idle install appended
+        // 14: the five of 37.4's idle install appended
         XCTAssertEqual(cases.count, 14, "every case of the file is read")
         for c in cases { try replay(c) }
     }
@@ -156,9 +156,8 @@ final class ApiVectorTests: XCTestCase {
     }
 }
 
-/// SDK 4.0.5 (37.6 item 1): `api` and `ready` go out by default (qlab-api takes them since 2026-11-23 13:55Z); with the
-/// switch off they stay out of every body and are counted meanwhile; with telemetry off in the signed config nothing is
-/// counted.
+/// SDK 4.0.5 (37.6 item 1): `api` and `ready` go out by default (the server takes them); with the switch off they stay
+/// out of every body and are counted meanwhile; with telemetry off in the signed config nothing is counted.
 final class ApiHoldTests: XCTestCase {
     override func tearDown() { AnalyticsStore.sendsApiCounts.withLock { $0 = true } }
 

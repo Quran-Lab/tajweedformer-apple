@@ -1,1 +1,11 @@
-Copied from quranlab-contract branch sdk-4.0.0-protected, sdk_4.0.0/vectors/sharing40/ (SHARING_40.md section 19, made by tools/sharing40.py --write): commit c7f6e9b.
+The shared-recording vectors of SHARING_40.md section 19, a byte copy of the contract's sdk_4.0.0/vectors/sharing40/,
+the same bytes in contract release 4.0.5 (1.22.4) and contract release 4.1.0 (1.23.6):
+- device_model.json (19.2, cases 17): SHA-256 0e7f6496f8c8b4c524b7c1c383b2f404958471154585dcd6c65daad1942505a4
+- pcm16.json (19.3, cases 31): SHA-256 6f7cc18ec02c1ec844befd1fe5185518cf5cb8966a7f712a7b9d9994d77fb715
+- flac_cases.json (19.4, cases 10): SHA-256 7561d842b6a66d4708bdd8ecf79f5ff14a1e3d07386f8199a4d4189d0a109166
+- upload_start.json (19.5, accepted 5, refused 11): SHA-256 d75346a5de047f65657e23c8716ba6e8b8ea814f42c13d74df6902a05d9717eb
+- flac16k/expected.json: SHA-256 c0a4d765c51151ce8f8812f92ebbc2dbab4dab7f93d4d376444b4d46a88e653f
+- flac16k/seg-00001.oga: SHA-256 316f8af332f627125d4590e746cb12adb8e40dba984f4f9b654c3288bb1f2dc4
+- flac16k/seg-00002.oga: SHA-256 3e5fff97200ee671c7a005f8748c8cf39d22b582f3829bd9465623475186bf17
+- flac16k/seg-00003.oga: SHA-256 683637f408af0653c74af475bd74372dacdcfbe3df9df607fc0b1a50c6dca021
+- flac16k/seg-00004.oga: SHA-256 69bddd81b76ba8cf752debce35f9c8a312adda9e7a44bd98b41e10db7cabb2af

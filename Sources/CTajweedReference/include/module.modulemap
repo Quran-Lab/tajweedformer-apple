@@ -1,0 +1,4 @@
+module CTajweedReference {
+    header "CTajweedReference.h"
+    export *
+}

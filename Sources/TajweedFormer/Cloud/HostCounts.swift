@@ -1,6 +1,6 @@
 import Foundation
 
-/// SDK 4.0.2, STEERING_40 34.6 (contracts 9585201, 0d9f5d7 and ec46782, the download-speed measurement): what one
+/// SDK 4.0.2, STEERING_40 34.6 (the download-speed measurement): what one
 /// model request to a `models` host did, as `HTTPClient.stream` (a file) or `routed` (the manifest) measured it. An
 /// entry exists for every host asked that day, one that only failed too; a cut transfer of 256 KiB or more counts its
 /// rate over what arrived; kB is 1000 bytes. Counted per host and UTC day with the telemetry day
@@ -272,7 +272,7 @@ struct HostCount: Codable, Equatable, Sendable {
         }
     }
 
-    /// The largest count the server takes in a `hosts` entry (qlab-api `HOSTS_SPEC`: 10,000,000).
+    /// The largest count the server takes in a `hosts` entry (10,000,000).
     static let most = 10_000_000
 
     /// The entry of `hosts` for `host`: these fields and no other, every count at least 0, the buckets of their

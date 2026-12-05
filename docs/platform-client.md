@@ -133,6 +133,7 @@ The body is telemetry v2 (`"v": 2`, `day`, `product`, `platform`, `sdk_version`,
 | `launches` | app launches: cold starts and returns from the background |
 | `ayahs` | ayahs the learner completed (scored) |
 | `surah_ayahs` | per surah, `"1"` to `"114"`, the ayahs completed |
+| `ayah_counts` | SDK 4.1.0: per ayah, `"<surah>:<ayah>"`, how many takes the SDK measured held it (at most 2,000 keys a delta; `ayah_counts_dropped` says how many ayahs that left out); it names ayahs, never their order, a time or a text |
 | `words` | words scored |
 | `rule_checks`, `rule_flags` | per tajweed rule or class id (`vowel_sub` ... `insertion`, `madd`, `qalqalah`, `gemination`, `word`), how many were checked and how many of those were flagged |
 | `share_asked`, `share_yes`, `share_no` | the sharing sheet was shown, the learner chose to share, the learner declined |

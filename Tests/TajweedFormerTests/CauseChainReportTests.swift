@@ -75,7 +75,7 @@ final class CauseChainReportTests: XCTestCase {
     func testTheCodesAndTheChainBodies() throws {
         let v = try Attest40VectorTests.vectors("errors_40.json")
         let codes = try XCTUnwrap(v["codes"] as? [[String: Any]])
-        XCTAssertEqual(codes.count, 81)
+        XCTAssertEqual(codes.count, 87)
         for c in codes {
             let on = ErrorRules.OnDevice(rawValue: c["on_device"] as? String ?? "none") ?? .nothing
             let got = ErrorRules.code(stage: c["stage"] as? String ?? "", reason: c["reason"] as? String ?? "",

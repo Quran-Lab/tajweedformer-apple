@@ -172,8 +172,8 @@ final class InstallKeyring: @unchecked Sendable {
     /// SDK 4.0.5: a process that cannot keep a Keychain item (`keychainKeepsItems`) keeps its key in the file too, and a
     /// Keychain key is kept only when a fresh query finds it again. Until 4.0.5 such a process could be given a Secure
     /// Enclave or Keychain key that no later process finds, while the record of the current generation (which the
-    /// Keychain refused) went to the file: every launch then found no key and attested a new install (production,
-    /// 11-23: a macOS tool made 2,338 install certificates from one address in 4.8 days).
+    /// Keychain refused) went to the file: every launch then found no key and attested a new install (seen with
+    /// a command-line tool on macOS).
     func makeNext() -> (key: any InstallKey, generation: Int)? {
         lock.lock()
         defer { lock.unlock() }

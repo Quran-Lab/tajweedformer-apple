@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.5, contract 35.11: the checks on the stand-in (`tools/throttle_server.py`, loopback only), run by
+/// SDK 4.0.5, contract 35.11: the checks on the contract's stand-in server (loopback only), run by
 /// `scripts/split_standin/run_standin.py` on a Mac. Skipped unless `QLAB_STANDIN` names the runner's plan: the hosts
 /// (and the same hosts behind a shared link that applies backpressure, for the phone-bound case), the files, and the
 /// scenarios with each host's mode. Each scenario sets the hosts' modes through the stand-in's control route, runs one

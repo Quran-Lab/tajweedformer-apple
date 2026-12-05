@@ -4,7 +4,7 @@ import TajweedFormerCore
 @testable import TajweedFormer
 
 /// The V4 exact engine through the SDK's own stream API (TajweedRecognizer, backend .exact), bit for bit against the
-/// engine's conformance (tajweedformer-sdk conformance/v4_<context>_audio_expected.jsonl: tokens, chunk count, and an
+/// engine's conformance files (v4_<context>_audio_expected.jsonl: tokens, chunk count, and an
 /// FNV-1a 64 of every one of the 12 outputs of every chunk). The audio of the 35 parity clips goes in 20 ms pieces.
 /// TAJWEED_V4_FOLDER: a V4 folder (calibration.json, tokens.txt, expected_tj3.zfx, the engine files; the test writes
 /// an unsigned format 3 manifest for it); TAJWEED_V4_EXPECTED: a folder with the expected .jsonl files.
@@ -123,7 +123,7 @@ final class TajweedConformanceTests: XCTestCase {
         print("v4-exact top-K: stream == zf_tajweed_topk on \(take.n40) frames, 6 heads")
     }
 
-    /// The engine's thread team stays full across takes (tajweedformer-sdk de88490: a pinned caller's mask is restored
+    /// The engine's thread team stays full across takes (the engine restores a pinned caller's mask
     /// when its stream goes, and a team is sized from the process's cores, not its creator's mask). On one thread: 5
     /// takes in a row (create, push a few chunks of a parity clip, finish, destroy), then 2 streams alive at once;
     /// every time zf_stream_threads_active is min(threads asked, the process's active CPUs). Once with the platform

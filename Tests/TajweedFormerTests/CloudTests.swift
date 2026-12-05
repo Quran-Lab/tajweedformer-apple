@@ -49,7 +49,7 @@ final class RegistrationAndConfigTests: XCTestCase {
         XCTAssertTrue(t.attested)
         let body = try XCTUnwrap(StubProtocol.seen("/v1/attest").first?.json)
         XCTAssertEqual(Set(body.keys), ["platform", "bundle_id", "team_id", "key_id", "attestation", "challenge"])
-        // the attestation is over SHA-256 of the challenge, as qlab-api checks it
+        // the attestation is over SHA-256 of the challenge, as the server checks it
         let challenge = body["challenge"] as! String
         let object = Data(base64Encoded: body["attestation"] as! String)!
         XCTAssertEqual(object, Data("attestation-over-".utf8) + Data(SHA256.hash(data: Data(challenge.utf8))))

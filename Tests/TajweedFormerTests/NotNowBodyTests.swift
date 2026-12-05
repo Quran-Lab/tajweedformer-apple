@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// Contract ACCEL_40.md 21.7 (quranlab-contract promo-not-now b18e059): a compile or a load that the device's lock or
+/// Contract ACCEL_40.md 21.7: a compile or a load that the device's lock or
 /// the app's leaving cut is counted in the entry's `not_now`, by why. `vectors/accel_40.json` `not_now` (copied into
 /// Fixtures/vectors40, SOURCE.txt): every case the server takes is made here from the counts the SDK records and sent
 /// through the body as it goes out (sorted keys, parsed back); the cases it refuses are each one the SDK cannot make.
@@ -91,7 +91,7 @@ final class NotNowBodyTests: XCTestCase {
         XCTAssertEqual(b["again_max"] as? Int, AcceleratorController.notNowRunsMax, "a run goes on with a cut stage this often")
         XCTAssertEqual(b["p2_doubles"] as? [Int], [15, 16])
         XCTAssertEqual((b["cases"] as? [[String: Any]])?.count, 15)
-        XCTAssertTrue(AnalyticsStore.notNowSent.withLock { $0 }, "on: qlab-api takes not_now since 2026-11-26 13:46Z")
+        XCTAssertTrue(AnalyticsStore.notNowSent.withLock { $0 }, "on: the server takes not_now")
     }
 
     /// Every case the server takes (`field` null) from a body of 4.0.5 or later: the SDK's entry is the case's entry

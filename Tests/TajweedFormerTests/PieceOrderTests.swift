@@ -3,9 +3,9 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// piece_order.json's four sequences through the SDK's lease
-/// flow and REAL model opens: the answer's piece handed over right after the accept, pending in the Core until the
-/// next open, the last good piece only once a lease asked under it was accepted and a model opened after that.
+/// piece_order.json's four sequences through the SDK's lease flow and REAL model opens: the
+/// answer's piece handed over right after the accept, pending in the Core until the next open, the last good piece
+/// only once a lease asked under it was accepted and a model opened after that.
 ///
 /// A model opens only from a build with a layout, so this runs on a test build made by the Core's
 /// `tools/make_test_build.py` (docs/mac-checklist-4.0.md step 4: the same lease key and install key as the vectors):
@@ -169,10 +169,10 @@ final class PieceOrderTests: XCTestCase {
         XCTAssertEqual(Array(named), want, name)
     }
 
-    /// 4.0.1 (Gate C, 2026-11-20): a model `client.model()` opened and does not hand out is closed, never left open with
-    /// no owner. With REAL opens of the test build: `closeIdleModel` leaves another folder's model open and closes this
-    /// folder's, after which the Core opens it again (it would answer `QLC_E_BUSY` while one is open); a Model whose
-    /// engine opened the Core's model, discarded, leaves the Core with nothing open.
+    /// 4.0.1: a model `client.model()` opened and does not hand out is closed, never left open with no owner. With
+    /// REAL opens of the test build: `closeIdleModel` leaves another folder's model open and closes this folder's,
+    /// after which the Core opens it again (it would answer `QLC_E_BUSY` while one is open); a Model whose engine
+    /// opened the Core's model, discarded, leaves the Core with nothing open.
     func testAModelNobodyHoldsIsClosed() async throws {
         let tb = try testBuild()
         let lv = try V40.json("lease.json")

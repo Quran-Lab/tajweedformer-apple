@@ -1,6 +1,6 @@
 import Foundation
 
-/// SDK 4.0.2, contract 28.11 (dd76474; the Ramadan capacity model, 2026-11-21): what the SDK does after the API asks
+/// SDK 4.0.2, contract 28.11: what the SDK does after the API asks
 /// it to wait.
 ///
 /// Item 2, every route: a `Retry-After` on a 429, and on a 503 that carries one (read as 1 to 21600 s, as 18.4.7;
@@ -41,8 +41,8 @@ final class RetryAfterHolds: Sendable {
         state = Locked((f?.read().takingUnreadableAsMissing ?? Holds()).readBack(now: now))
     }
 
-    /// The route of a request, as its holds and rows go: `models:<path>` for a model file or manifest (contract
-    /// e330c08: on the `models` role a hold is per file path and host, so a standby's 503 with `Retry-After` for an
+    /// The route of a request, as its holds and rows go: `models:<path>` for a model file or manifest (on
+    /// the `models` role a hold is per file path and host, so a standby's 503 with `Retry-After` for an
     /// accelerator file, which it does not hold, leaves the CPU files there to be asked), else the API's route
     /// (`config`, `register`, `attest/challenge`, `attest`, `attest/assert`, `model-key`, `events`, `issues`,
     /// `uploads` with its `urls` and `takes`, `contributions`, ...).

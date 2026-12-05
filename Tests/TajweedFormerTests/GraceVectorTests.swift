@@ -2,12 +2,12 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// Contract 18.4.7.1 (ca3f9a5, 1c971ab): `vectors/grace.json`'s 40 `outcomes`, each attempt's answers replayed in
+/// Contract 18.4.7.1: `vectors/grace.json`'s 40 `outcomes`, each attempt's answers replayed in
 /// order through the SDK's classifier (`LeaseAttemptTrace`: the answer of the attempt's last request decides) as the
 /// lease route records them: the challenge and `model-key` answers as they arrive (`answered`), the token and attest
 /// answers as the SDK's HTTP client words them (`failed`, a `CloudError`). A lease the Core accepts is a lease, a stop
 /// the Core verifies is a stop; anything else is refused or unreachable. The sequences and the override leases are
-/// replayed by the Core's own run_vectors (671 checks at 1c971ab); the SDK's side of them is in ProtectedCoreTests.
+/// replayed by the Core's own run_vectors (671 checks); the SDK's side of them is in ProtectedCoreTests.
 final class GraceVectorTests: XCTestCase {
     static func body(_ a: [String: Any]) -> Data {
         switch a["body"] as? String {
@@ -63,9 +63,8 @@ final class GraceVectorTests: XCTestCase {
         }
     }
 
-    /// 18.4.7 (1c971ab): Retry-After is whole seconds 1 to 21600. 18.4.7.3 (SDK 4.0.2, dd76474): it is the floor of the
-    /// drawn wait, never a replacement: a 30 still waits the drawn time, a 3000 waits 3000 (to 4.0.1 the 30 replaced
-    /// the step).
+    /// 18.4.7: Retry-After is whole seconds 1 to 21600. 18.4.7.3 (SDK 4.0.2): it is the floor of the drawn wait, never
+    /// a replacement: a 30 still waits the drawn time, a 3000 waits 3000 (to 4.0.1 the 30 replaced the step).
     func testRetryAfter() {
         XCTAssertEqual(LeaseRetry.retryAfter("30"), 30)
         XCTAssertEqual(LeaseRetry.retryAfter(" 21600 "), 21_600)

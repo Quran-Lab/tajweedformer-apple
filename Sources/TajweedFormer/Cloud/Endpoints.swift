@@ -3,7 +3,7 @@ import Foundation
 /// The kinds of Quran Lab host (SDK 4.0.1, contract section 28, `sdk_4.0.0/ENDPOINTS_40.md` 28.1). Each is an ordered
 /// set of hosts that serve the same paths and the same answers; a request that cannot reach one host goes to the next.
 enum EndpointRole: String, Sendable, CaseIterable {
-    /// qlab-api: every request of PLATFORM_CLIENT and the 4.0 routes of 18.4.
+    /// The API: every request of PLATFORM_CLIENT and the 4.0 routes of 18.4.
     case api
     /// The model files: a build's `manifest.json`, its files and their ranges (15.4).
     case models
@@ -14,7 +14,8 @@ enum EndpointRole: String, Sendable, CaseIterable {
 /// The rules of section 28 that hold no state, ported from its reference `tools/endpoints40.py` and replayed on
 /// `vectors/endpoints_40.json` (`EndpointsVectorTests`).
 enum Endpoints {
-    /// 28.1: the hosts built into every SDK, per role, in order.
+    /// 28.1: the hosts built into every SDK, per role, in order (a fourth host per role, `-a`, last,
+    /// reserved now because 4.0.1 bakes the lists; the `-b`, `-g` and `-a` hosts are backup hosts).
     static let builtIn: [EndpointRole: [String]] = [
         .api: ["api.quranlab.ai", "api-b.tajweedformer.com", "api-g.tajweedformer.com", "api-a.tajweedformer.com"],
         .models: ["cdn.quranlab.ai", "cdn-b.tajweedformer.com", "cdn-g.tajweedformer.com", "cdn-a.tajweedformer.com"],

@@ -899,8 +899,8 @@ final class AcceleratorController: @unchecked Sendable {
     /// and the foreground (`PromotionStore.writeSentinel`). Its process ran the old SDK, often until the update ended
     /// it; its key (no program digest) is never this SDK's, and MetricKit's diagnostic cannot be matched to it (no pid,
     /// no time), so 4.0.0 to 4.0.4 counted it as a crash of the old key and reported `crash_on_last_run` with the bare
-    /// evidence `{"exit":"unknown"}` after waiting 60 s for a diagnostic: 5 of the 8 incidents of 11-24 and 11-25 (one
-    /// app's update from 3.1.4 to 4.0.2). Now it is removed with nothing counted and nothing reported.
+    /// evidence `{"exit":"unknown"}` after waiting 60 s for a diagnostic (seen after updates
+    /// from 3.1.4 to 4.0.2). Now it is removed with nothing counted and nothing reported.
     static func writtenBefore40(_ s: PromotionStore.Sentinel) -> Bool {
         s.pid == nil && s.at == nil && s.osBuild == nil && s.heartbeat == nil && s.foreground == nil && s.quit == nil
     }
@@ -940,7 +940,7 @@ final class AcceleratorController: @unchecked Sendable {
     }
 
     /// SDK 4.0.5 (ACCEL_40 21.2): whether the telemetry names a lease without accelerator programs `not_attested`. ON:
-    /// qlab-api takes the 19th reason since 2026-11-23 13:55Z (4757fd5, version ac01594d; a reason outside the server's
+    /// the server accepts the 19th reason (a reason outside the server's
     /// list refuses the whole delta). Off, it is counted `denylist`, as 4.0.2 to 4.0.4 counted it.
     static let sendsNotAttested = Locked(true)
 
@@ -1233,9 +1233,9 @@ final class AcceleratorController: @unchecked Sendable {
     /// never returns is abandoned (it may go on in the background; its result is dropped), unlike a task group, which
     /// would wait for it. SDK 4.0.5: until 4.0.4 the limit was wall time, so a compile the system suspended with the
     /// app (the learner left the app for a few minutes) ended as `compile_timeout` or a 600 s load at the first moment
-    /// back. How many of the 4.0.x timeouts that explains is not known (a timeout report carries no foreground): of the
-    /// 14 compile timeouts of the 7 days to 2026-11-25, 7 were on A14 and A20, chips whose program never promotes
-    /// (A14) or fails the golden test (A20), so most look like a compile that does not end; 225 of the 235 compiles
+    /// back. How many of the 4.0.x timeouts that explains is not known (a timeout report carries no foreground): many
+    /// compile timeouts were on A14 and A20, chips whose program never promotes
+    /// (A14) or fails the golden test (A20), so most look like a compile that does not end; nearly every compile
     /// that completed took 120 s or less. This makes the limit mean what it says; it is not the fix for those.
     static func race<T: Sendable>(_ seconds: TimeInterval, onTimeout: PromotionFailure,
                                   _ body: @escaping @Sendable () async throws(PromotionFailure) -> T) async -> Result<T, PromotionFailure> {

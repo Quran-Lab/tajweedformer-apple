@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// SDK 4.0.1, contract section 27 (`sdk_4.0.0/APP_VERSION_40.md` at 564c144): the app's version and build on every
+/// SDK 4.0.1, contract section 27 (`sdk_4.0.0/APP_VERSION_40.md`): the app's version and build on every
 /// config request, cleaned by 27.1's one rule (ASCII `0-9 A-Z a-z . + -` only, the leading `.`, `+` and `-` dropped,
 /// the first 32 kept; nothing left or `0` leaves the parameter out), `+` sent as `%2B`; register's `app_version` the
 /// same cleaned string, or `"0"`. 27.3 checks 1, 2, 3 and 7.

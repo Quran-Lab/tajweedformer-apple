@@ -6,8 +6,8 @@ import Foundation
 import XCTest
 @testable import TajweedFormer
 
-/// Apple 4.0.2, 2026-11-24: `manifest`, `incompatible`, model_incompatible with fallback true, from installs of an app
-/// at their first launch after its update from SDK 3.1.4. The 3.x Client stored its config in the same folder
+/// Seen with Apple SDK 4.0.2: `manifest`, `incompatible`, model_incompatible with fallback true, from installs at their
+/// first launch after the app's update from SDK 3.1.4. The 3.x Client stored its config in the same folder
 /// (`cloud/config.json`, signed, valid for a day); SDK 4 put it in force at once, and `client.model()`, which asks for a
 /// config only when none is in force, installed the build it named before the launch's own config request had
 /// answered: a plain build for SDK 3. The first model host served that build's signed manifest, which SDK 4 refuses
@@ -44,8 +44,8 @@ final class StaleConfigTests: XCTestCase {
     /// The first launch after the update, through the public Client: the config the 3.x Client stored names the plain
     /// build, and the launch's own config request (which names the encrypted build) answers only once the plain build's
     /// manifest has been asked for, as on a phone. `model()` opens the encrypted build in this one call, and the plain
-    /// build's manifest is asked of its first host only. Red on 4.0.2 to fdef139: model_incompatible, and the plain
-    /// manifest asked of all five hosts.
+    /// build's manifest is asked of its first host only. Red on 4.0.2 and until this fix: model_incompatible, and the
+    /// plain manifest asked of all five hosts.
     func testTheFirstModelCallAfterAnUpdateFromSDK3InstallsTheBuildForThisSDK() async throws {
         let storage = CloudFixtures.storage()
         let plain = try Self.plainBuild()
@@ -86,8 +86,8 @@ final class StaleConfigTests: XCTestCase {
     }
 
     /// The manifest on its own: a signed manifest of the build asked for that runs on no SDK of this version is the first
-    /// host's answer. model_incompatible, one host asked, and the cause names no fallback. Red on 4.0.2 to fdef139: both
-    /// hosts asked, fallback true.
+    /// host's answer. model_incompatible, one host asked, and the cause names no fallback. Red on 4.0.2 and until this
+    /// fix: both hosts asked, fallback true.
     func testAManifestThatDoesNotRunOnThisSDKIsTheFirstHostsAnswer() async throws {
         let plain = try Self.plainBuild()
         let cdn = URL(string: "https://cdn.test")!, cdnB = URL(string: "https://cdn-b.test")!
@@ -118,8 +118,8 @@ final class StaleConfigTests: XCTestCase {
 
     /// An app's update from SDK 3.x leaves the plain build in the store, this device's own (its install record), and
     /// current. When the first `model()` cannot install the build for this SDK (here: no network, so no config), its
-    /// error is the install's, as on a first install: needs_connection. Red on 4.0.2 to e5b08ba: model_incompatible,
-    /// "not an encrypted build", the plain folder's own error (Apple 4.0.2 and 4.0.3, 11-24 and 11-25).
+    /// error is the install's, as on a first install: needs_connection. Red on 4.0.2 and until this fix:
+    /// model_incompatible, "not an encrypted build", the plain folder's own error (seen with Apple 4.0.2 and 4.0.3).
     func testAPlainModelLeftByAnUpdateIsNotTheErrorWhenTheInstallCannotFinish() async throws {
         let storage = CloudFixtures.storage()
         let plain = try Self.plainBuild()

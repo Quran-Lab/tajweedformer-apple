@@ -1,7 +1,7 @@
 import Foundation
 
 /// How a shared session is cut into segments: the first ones short, so a short session reaches
-/// R2 within seconds and a crash early loses little, then a minute each, so a long session makes
+/// storage within seconds and a crash early loses little, then a minute each, so a long session makes
 /// one upload a minute (a radio wake-up and a request each) and a failed upload retries at most a
 /// minute of audio. Durations are in seconds of audio, cut at Ogg page boundaries (a page is about
 /// one second).

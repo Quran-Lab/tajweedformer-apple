@@ -226,7 +226,7 @@ final class BackgroundDownloadTests: XCTestCase {
 
     // MARK: hand-over and hand-back
 
-    /// SDK 4.0.2 (SPEC 16.7; the rule of 2026-11-21: a learner who leaves and comes back pays for no byte twice). The
+    /// SDK 4.0.2 (SPEC 16.7; the rule that a learner who leaves and comes back pays for no byte twice). The
     /// weights file is asked whole; 90% of it (378 of 420 bytes) has arrived when the app leaves: the request ends where
     /// it stands, and the rest goes to one background task (`bytes=378-` with the validator), the tokens to another. The
     /// app is back before the tasks end: they are NOT cancelled; the app waits for the weights' task at its first byte
@@ -799,8 +799,8 @@ final class BackgroundDownloadTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: storage.appendingPathComponent(folder).path), "nothing is made for it")
     }
 
-    /// (The review's finding 3.) A process that the system started in the background is away from its first
-    /// moment; one started in the foreground is not. The application's state is a stand-in here.
+    /// A process that the system started in the background is away from its first moment; one started in the
+    /// foreground is not. The application's state is a stand-in here.
     func testAProcessStartedInTheBackgroundIsAwayFromItsFirstMoment() {
         defer { DownloadHandOver.startsAway.withLock { $0 = nil } }
         DownloadHandOver.startsAway.withLock { $0 = { true } }
@@ -891,7 +891,7 @@ final class BackgroundDownloadTests: XCTestCase {
         XCTAssertEqual(told.withLock { $0 }, 1, "not after it was removed")
     }
 
-    /// (The review's finding 3.) The app is away for the whole download. The FIRST range of every file ends without
+    /// The app is away for the whole download. The FIRST range of every file ends without
     /// its bytes the first time (the stand-in's server answers it with a 500, once per file), so the file that is
     /// in hand when the ranges are handed over misses its next byte after the round. While the app is still away
     /// that range is handed to the background again; the app asks for no file itself, and the model opens.

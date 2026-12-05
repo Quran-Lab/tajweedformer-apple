@@ -46,7 +46,7 @@ public final class TajweedSharing: Sendable {
     /// The look of the sheets the SDK presents by itself: the ask at the end of a good take, `ask()`'s, and the card
     /// with the sheet it opens. Colours, corner radius and fonts only: the words, the structure and the consent version
     /// never change. The views and `.quranLabSharing()` take their own `theme` argument. Before 4.0 the SDK's own sheet
-    /// always used `SharingTheme.standard` (the Flutter port, 11-18: an app's theme never reached it).
+    /// always used `SharingTheme.standard` (an app's theme never reached it).
     public var theme: SharingTheme {
         get { Contributions.theme }
         set { Contributions.theme = newValue }

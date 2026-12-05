@@ -1,4 +1,5 @@
 import Foundation
+import QuranLabCore
 
 /// Installs and updates the model from the CDN: the revision the remote config names (or the pinned one), the CPU set
 /// of this device's download profile only (`DownloadProfile`), resumable, every file verified. A first install
@@ -310,6 +311,8 @@ actor ModelUpdater {
     private func run(_ id: ModelID, _ cdnRevision: String, _ version: String?, _ keyID: String?, _ context: String?,
                      _ activate: Bool, by: String = "app", stored: ModelManifest? = nil) async -> Outcome {
         lastFailure.withLock { $0 = nil }
+        // SDK 4.1.0: the sentinels a death left, before any other work of the update
+        sentinelsAtStart()
         // The device's key store first (SPEC 15.2): when it fails, nothing is opened, nothing is deleted and nothing
         // is downloaded; the next call tries again.
         if case .failed(let why) = store.installKeys.load() { return .failed(.storageFailed(InstallRecord.keyStoreMessage(why))) }
@@ -347,6 +350,17 @@ actor ModelUpdater {
         if !activate, let p = store.pendingRevision(id), store.sourceRevision(id, revision: p) == cdnRevision {
             return .pending(revision: p)
         }
+        // SDK 4.1.0 (an update never bricks an install): a build that failed its trial open on this device is not
+        // downloaded again until the config names another one. With no current build (a first install,
+        // or one whose folder was discarded) the record does not hold: the app's own open is the trial then
+        if current != nil, !isCurrent, let failed = store.trialFailed(id) {
+            if failed == cdnRevision { return .deferred("\(cdnRevision) did not open on this device; another build is awaited") }
+            store.setTrialFailed(id, build: nil)
+        }
+        // an update to make current now whose trial was not now waits out its hold
+        if current != nil, !isCurrent, activate, store.trialHeld(id, build: cdnRevision) {
+            return .deferred("\(cdnRevision) waits for its next trial open")
+        }
         // SDK 4.0.2 (section 33): a first install, an update and another context's files alike go on whatever network
         // the device has. To 4.0.1 everything but a first install waited for an unmetered network here, so another
         // context's files (`isCurrent` below) on mobile data were `deferred`, and a Session on it got `model_missing`
@@ -365,6 +379,8 @@ actor ModelUpdater {
         var split: SplitPlan?
         // SDK 4.0.5 (34.9.7): the download's source, whose hosts its end is counted on
         var traced: CDNFileSource?
+        // SDK 4.1.0: an update's trial as it goes, its fetch first (the manifest's included)
+        let trial: TrialRun? = !isCurrent && current != nil ? TrialRun(stage: .fetch) : nil
         // SDK 4.0.5 (38.5): this build's download was resumed by the Client's start
         let fromStart = startResumed.withLock { $0.remove(cdnRevision) != nil }
         // SDK 4.0.5 (38.3): the owed record, before the download's first request; kept by everything but its end
@@ -404,36 +420,59 @@ actor ModelUpdater {
             // stop drops them; the Core installs nothing before the answer (`beforeInstall`), an answer that names
             // another folder sends the rest there, and a failure of the lease ends the download with the bytes kept.
             guard let runtime = protected() else { throw RecognizerError.modelIncompatible("no Core runtime for this Client") }
+            // SDK 4.1.0: an update (a build other than the one in use) downloads beside the build in
+            // use with no lease and no Core call (44.2 item 1); its lease, its installs and, for a build that becomes
+            // current now, its open come in one window between takes (`trialWindow`), and the lease of the build in use
+            // goes back after it (44.5). An app's call waits 10 s at most for a take to end (44.7), the SDK's own until it ends
+            let update = !isCurrent && current != nil
+            let takeWait: TimeInterval? = by == "app" ? Self.appTakeWait : nil
+            // the build in use, whose lease every window of the update puts back
+            let home = update ? currentDir.flatMap { try? ModelFolder.open(directory: $0, verifier: store.verifier, expecting: id) }?.manifest : nil
             var source: CDNFileSource
             var lease: Task<Result<LeaseRecord, RecognizerError>, Never>?
-            if let named = owed.base.flatMap({ URL(string: $0) }).flatMap({ ProtectedRuntime.acceptedBase($0) }),
+            // whether an answer named the folder the files come from (38.6)
+            var named = false
+            if update {
+                // 44.2 item 1: the folder an earlier answer named for the build (its owed record), else the folder every
+                // lease answer names for it (18.4.1 step 4); its bytes stay unconfirmed until a lease names that folder
+                let earlier = owed.base.flatMap { URL(string: $0) }.flatMap { ProtectedRuntime.acceptedBase($0) }
+                named = earlier != nil
+                source = client.source(id, revision: cdnRevision, base: earlier ?? client.folderURL(id, revision: cdnRevision))
+            } else if let earlier = owed.base.flatMap({ URL(string: $0) }).flatMap({ ProtectedRuntime.acceptedBase($0) }),
                runtime.leaseInForce(manifest) == nil {
                 let m = manifest
                 lease = Task { () async -> Result<LeaseRecord, RecognizerError> in
-                    do throws(RecognizerError) { return .success(try await runtime.ensureLease(m)) } catch { return .failure(error) }
+                    do throws(RecognizerError) {
+                        return .success(try await runtime.ensureLease(m))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
-                source = client.source(id, revision: cdnRevision, base: named)
+                source = client.source(id, revision: cdnRevision, base: earlier)
+                named = true
                 SDKLatest.debugOnly("model download: the lease is asked beside the download of \(cdnRevision)")
             } else {
                 stage = "lease"
                 source = try await Self.leasedSource(client, runtime, manifest, id: id, revision: cdnRevision)
+                named = true
             }
+            // 44.4: the update's trial as it goes (its fetch first)
+            let run = trial ?? TrialRun(stage: .fetch)
+            var moved = false
             var placed: ModelFolder?
             while true {
                 traced = source
-                // 38.3: the folder the lease answer named
-                owed.base = source.base.absoluteString
-                OwedDownloads.write(owed, root: store.root)
+                // 38.3: the folder a lease answer named
+                if named {
+                    owed.base = source.base.absoluteString
+                    OwedDownloads.write(owed, root: store.root)
+                }
                 stage = "download"
+                run.stage = .fetch
                 var installer = ModelInstaller(source: source, retryPauses: retryPauses)
                 installer.meter = ProgressMeter { (done: Int64, total: Int64) in relay.report(done, total) }
                 // 38.8: the first byte of the start's resume, for `resume_ms`
                 if fromStart { installer.firstByte = { [weak self] in self?.resumedFirstByte() } }
-                if let asked = lease {
-                    installer.beforeInstall = InstallGate { () async throws(RecognizerError) in
-                        if case .failure(let e) = await asked.value { throw e }
-                    }
-                }
                 split = await splitPlan()
                 installer.split = split
                 installer.badBody = badBody
@@ -458,14 +497,26 @@ actor ModelUpdater {
                 installer.install = EncryptedInstall { (f: ModelManifest.File) throws(RecognizerError) in
                     try runtime.install(manifest, decodedPath: f.localPath, in: target)
                 }
+                // an update's files wait on disk, whole and verified, for its window: the Core installs none of them now
+                installer.holdInstalls = update
+                if !update {
+                    // before the Core installs a file: the lease asked beside the transfer, when one is; and (SDK 4.1.0) the
+                    // end of a take on the model in use when these files go into its folder (another context of it),
+                    // waited for by suspending, 10 s at most for an app's call, else until the take ends
+                    let asked = lease
+                    installer.beforeInstall = InstallGate { () async throws(RecognizerError) in
+                        if let asked, case .failure(let e) = await asked.value { throw e }
+                        guard await runtime.awaitNoTake(in: target, limit: takeWait) else { throw Task.isCancelled ? .cancelled : .sessionActive }
+                    }
+                }
                 // SDK 4.0.5 (38.8): what an earlier call or process left is what counts as kept
                 installer.keptAtStart = ModelInstaller.partials(in: into)
-                let run = installer
-                let work: @Sendable () async throws(RecognizerError) -> InstallReport = { () async throws(RecognizerError) -> InstallReport in
-                    try await run.install(manifest, profile: profile, into: target)
+                let work = installer
+                let download: @Sendable () async throws(RecognizerError) -> InstallReport = { () async throws(RecognizerError) -> InstallReport in
+                    try await work.install(manifest, profile: profile, into: target)
                 }
                 if let asked = lease {
-                    switch await Self.leaseBeside(asked, base: source.base, work) {
+                    switch await Self.leaseBeside(asked, base: source.base, download) {
                     case .installed(let r):
                         report = r
                     case .moved(let base):
@@ -480,7 +531,7 @@ actor ModelUpdater {
                         throw e
                     }
                 } else {
-                    report = try await work()
+                    report = try await download()
                 }
                 if isCurrent, currentDir != nil {
                     await Self.cancelTasks(installer.background, profile.cpuFiles(manifest))
@@ -494,17 +545,63 @@ actor ModelUpdater {
                     try? FileManager.default.removeItem(at: folder)
                     throw stop.error
                 }
+                if update {
+                    // 44.6 item 2: a build held after a not-now past its lease is not leased again before its hold ends;
+                    // its files wait on disk, owed
+                    if store.trialHeld(id, build: cdnRevision) {
+                        traced?.downloadEnded(ready: false)
+                        return .deferred("\(cdnRevision) waits for its hold to end")
+                    }
+                    // the trial's lease and install (and for a build that becomes current now, its open, warm chunk and
+                    // close) in one window between takes
+                    stage = "install"
+                    let window = await Self.trialWindow(installer, manifest, profile: profile, into: folder, base: source.base, id: id,
+                                                        runtime: runtime, store: store, build: cdnRevision, context: ctx, open: activate,
+                                                        home: home, takeWait: takeWait, run: run)
+                    switch window {
+                    case .installed:
+                        break
+                    case .moved(let other):
+                        // 38.6: the answer names another folder: the files come from there (what came early from the first
+                        // goes, 18.4.1 step 4), and the trial is not now until they are; once in a run
+                        if !moved {
+                            moved = true
+                            named = true
+                            Self.removeFetched(manifest, profile: profile, in: folder)
+                            source = client.source(id, revision: cdnRevision, base: other)
+                            continue
+                        }
+                        owed.base = other.absoluteString
+                        OwedDownloads.write(owed, root: store.root)
+                        traced?.downloadEnded(ready: false)
+                        run.stage = .fetch
+                        return trialEnded(run.decide(.offline("the lease answer names another folder")), nil, id: id, build: cdnRevision,
+                                          version: manifest.version, folder: folder, owed: owed)
+                    case .ended(let e):
+                        traced?.downloadEnded(ready: false)
+                        return trialEnded(run.decide(e), e, id: id, build: cdnRevision, version: manifest.version, folder: folder, owed: owed)
+                    }
+                }
                 // nothing of the download's working files goes into the build: the tasks still out for this
                 // folder are cancelled, and what they or an earlier attempt left is removed
                 if let plan = installer.background {
                     _ = await plan.transport.cancel(prefix: BackgroundRange.prefix(folder: plan.folder))
                 }
                 Self.pruneWorkingFiles(folder)
-                // every file of the profile is verified: the record says `installed`, and travels with the folder
+                // every file of the profile is verified: the record says `installed`, and travels with the folder; the
+                // switch (44.2 item 3) writes the current-build record and reads it back before the old build goes
                 placed = try store.putInPlace(folder, id: id, cdnRevision: cdnRevision, build: manifest.build, current: activate || current == nil)
                 break
             }
             guard let model = placed else { throw RecognizerError.storageFailed("the build was not put in place") }
+            if update {
+                // 44.4: an update made current now passed its trial (its death count and hold go); one left pending keeps
+                // its fresh device forms for the open part of its trial in this process (`FreshForms`)
+                if activate {
+                    store.setTrialMark(id, nil)
+                    FreshForms.ended(cdnRevision)
+                }
+            }
             // 38.3: ended ready, the one end that removes the owed record
             OwedDownloads.remove(owed, root: store.root)
             record(.download(revision: manifest.version.isEmpty ? cdnRevision : manifest.version, build: cdnRevision, profile: profileName,
@@ -520,6 +617,40 @@ actor ModelUpdater {
             // a refusal that stops the model arrived while this ran (met by a background task, or by the API on
             // another call): the refusal is the error, whatever the install failed on after its files went
             if let stop = stopped() { return .failed(stop.error) }
+            // SDK 4.1.0: the new build's download failed (the trial's fetch): a failed download attempt in
+            // the counts, as any download's, and not now for the build: no outcome report. A host or security signal
+            // still goes out (`checksum_mismatch`, `signature_invalid`; `model_redirected` goes out where Apple's
+            // background transfer followed the redirect); a hold when it came after the build's lease (another folder)
+            if let run = trial {
+                let d = run.decide(error)
+                var cause = ErrorCause.of(error, stage: "download")
+                cause.partial = report.downloadedBytes > 0 || report.resumed
+                lastFailure.withLock { $0 = RunFailure(error: error, cause: cause) }
+                if error != .cancelled {
+                    record(.download(revision: version ?? cdnRevision, build: cdnRevision, profile: profileName, bytes: report.downloadedBytes,
+                                     success: false, resumed: report.resumed, failure: DownloadFailure(reason: cause.reason),
+                                     continuity: DownloadContinuity(report, fromStart: fromStart, resumeBucket: fromStart ? resumeBucket() : nil)))
+                }
+                if let split, error != .cancelled { arm(split.shareOn, true) }
+                traced?.downloadEnded(ready: false)
+                ended(error)
+                if d.holdSeconds > 0 { store.endTrial(id, build: cdnRevision, holdSeconds: d.holdSeconds) }
+                if let signal = d.signal, signal != "model_redirected" { issue.withLock { $0 }?(signal, signal, version ?? cdnRevision) }
+                if by == "app", activate { return .failed(error) }
+                return .deferred("not now: the download of \(cdnRevision): \(error)")
+            }
+            // SDK 4.1.0: a take held the model these files install into: not now. No failed download is counted or
+            // reported, the files downloaded stay, and the next call goes on with them; an app's call gets
+            // `session_open`, the SDK's own is put off. So is an install the Core refused for another
+            // build's lease (a lease asked outside the window took the Core's lease), never a failed download
+            if CoreFailure.isBusy(error) || CoreFailure.isOtherBuildsLease(error) {
+                traced?.downloadEnded(ready: false)
+                if by == "app" {
+                    lastFailure.withLock { $0 = RunFailure(error: error, cause: ErrorCause.of(error, stage: "download")) }
+                    return .failed(error)
+                }
+                return .deferred("not now: \(error)")
+            }
             // the cause, for the error report the call's failure makes
             var cause = stage == "lease" ? ErrorCause.lease(error, runtime: protected()) : ErrorCause.of(error, stage: stage)
             cause.partial = report.downloadedBytes > 0 || report.resumed
@@ -555,10 +686,14 @@ actor ModelUpdater {
             task = running
         } else {
             task = Task { () async -> Result<InstallReport, RecognizerError> in
-                do throws(RecognizerError) {
-                    return .success(try await self.installAcceleratorOnce(model, context: context, compact: compact))
-                } catch {
-                    return .failure(error)
+                // SDK 4.1.0: one operation for the causes it makes (RequestTrace), as an update's run: a failure's class
+                // (network with its NSURL code, http, storage, verify) is the request's
+                await RequestTrace.scope { () async -> Result<InstallReport, RecognizerError> in
+                    do throws(RecognizerError) {
+                        return .success(try await self.installAcceleratorOnce(model, context: context, compact: compact))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
             }
             acceleratorRuns[key] = task
@@ -589,6 +724,8 @@ actor ModelUpdater {
         if let earlier = OwedDownloads.stored(owed, root: store.root) { owed.base = earlier.base }
         OwedDownloads.write(owed, root: store.root)
         var traced: CDNFileSource?
+        // SDK 4.1.0: the bytes this call brought, also when it fails (to 4.0.5 a failed download counted 0)
+        let fetched = Locked<Int64>(0)
         do throws(RecognizerError) {
             let source = try await Self.leasedSource(client, runtime, model.manifest, id: model.id, revision: model.identity)
             traced = source
@@ -596,12 +733,18 @@ actor ModelUpdater {
             OwedDownloads.write(owed, root: store.root)
             var installer = ModelInstaller(source: source, retryPauses: retryPauses)
             installer.badBody = badBody
+            installer.fetched = fetched
             // SDK 4.0.5 (38.4): handed to the background when the app leaves, as the CPU set is
             installer.background = plan(client, source, into: model.directory)
             // the accelerator build is encrypted like every file: each one installed by the Core to its device form
             let manifest = model.manifest, dir = model.directory
             installer.install = EncryptedInstall { (f: ModelManifest.File) throws(RecognizerError) in
                 try runtime.install(manifest, decodedPath: f.localPath, in: dir)
+            }
+            // SDK 4.1.0: the Core installs a file the open model reads only between takes: the take's end is waited for,
+            // however long (no app's call waits for this download), by suspending
+            installer.beforeInstall = InstallGate { () async throws(RecognizerError) in
+                guard await runtime.awaitNoTake(in: dir, limit: nil) else { throw .cancelled }
             }
             installer.keptAtStart = ModelInstaller.partials(in: model.directory)
             let r = try await installer.installAccelerator(model.manifest, profile: profile, into: model.directory)
@@ -613,11 +756,15 @@ actor ModelUpdater {
             ended(nil)
             return r
         } catch {
-            // a download the network stopped is counted too, and every failure says why (Apple 3.1.5; the names of
-            // contract 24.8)
-            record(.download(revision: model.version.isEmpty ? model.identity : model.version, build: model.identity, profile: name,
-                             bytes: 0, success: false, resumed: false, failure: DownloadFailure(reason: ErrorCause.of(error, stage: "download").reason)))
             traced?.downloadEnded(ready: false)
+            // SDK 4.1.0: not now (a take held the model, `CoreFailure.isBusy`; another build's lease in the Core) and a
+            // cancel are no failed download: nothing is counted, the files downloaded stay, and the next run goes on
+            if CoreFailure.isBusy(error) || CoreFailure.isOtherBuildsLease(error) || error == .cancelled { throw error }
+            // a download the network stopped is counted too, and every failure says why (Apple 3.1.5; the names of
+            // contract 24.8), with the bytes it brought (SDK 4.1.0; 0 to 4.0.5)
+            record(.download(revision: model.version.isEmpty ? model.identity : model.version, build: model.identity, profile: name,
+                             bytes: fetched.withLock { $0 }, success: false, resumed: false,
+                             failure: DownloadFailure(reason: ErrorCause.of(error, stage: "download").reason)))
             ended(error)
             throw error
         }
@@ -625,7 +772,9 @@ actor ModelUpdater {
 
     /// One more file of a model already on the device (the reference table, which no profile downloads), into its
     /// folder: downloaded from the build the folder came from and verified against the manifest like any file.
-    func install(_ file: ModelManifest.File, of model: ModelFolder) async throws(RecognizerError) {
+    /// SDK 4.1.0: `takeWait`, how long the Core's install waits for a take on the model in use to end (seconds; nil: until
+    /// it ends): an app's call answers within it (`sessionActive` past it), the start's resume waits.
+    func install(_ file: ModelManifest.File, of model: ModelFolder, takeWait: TimeInterval? = nil) async throws(RecognizerError) {
         guard let client = client() else { throw .offline("no developer key configured") }
         guard let runtime = protected() else { throw .modelIncompatible("no Core runtime for this Client") }
         // SDK 4.0.5 (38.3): the owed record of the reference table, before its first request; it stays through everything
@@ -642,6 +791,9 @@ actor ModelUpdater {
         installer.install = EncryptedInstall { (f: ModelManifest.File) throws(RecognizerError) in
             try runtime.install(manifest, decodedPath: f.localPath, in: dir)
         }
+        installer.beforeInstall = InstallGate { () async throws(RecognizerError) in
+            guard await runtime.awaitNoTake(in: dir, limit: takeWait) else { throw Task.isCancelled ? .cancelled : .sessionActive }
+        }
         // SDK 4.0.5 (38.4): handed to the background when the app leaves, as the CPU set is
         installer.background = plan(client, source, into: dir)
         installer.keptAtStart = ModelInstaller.partials(in: dir)
@@ -657,6 +809,249 @@ actor ModelUpdater {
         guard let plan else { return }
         for f in files { _ = await plan.transport.cancel(prefix: BackgroundRange.prefix(folder: plan.folder) + f.path + "|") }
     }
+
+    /// SDK 4.1.0: how long an app's call waits for a take to end before it goes on without the
+    /// install, seconds (the bound 18.4.7.1 puts on an open's wait; 30 s to the 4.1.0 contract).
+    static let appTakeWait: TimeInterval = 10
+
+    /// What an update's window (`trialWindow`) came to.
+    enum TrialWindow: Sendable {
+        /// Its files installed (and, for a build that becomes current now, its open, warm chunk and close passed).
+        case installed
+        /// The lease answer names another folder than the one the files came from (38.6).
+        case moved(URL)
+        /// What ended it; the trial's stage is the run's.
+        case ended(RecognizerError)
+    }
+
+    /// SDK 4.1.0: an update's window between takes, under the new build's lease (`underLease`, which puts
+    /// the lease of the build in use back after it when the Core accepted the new one, 44.5): the lease (its kept one, else
+    /// an attempt of the new build's own, 44.6), then the install of the files kept on disk with no request (each CDN form
+    /// to its device form, unless the device forms of an earlier install are there: then not fresh), and with `open`
+    /// (the build becomes current now) its open, one warm chunk and the close, which run only while no model is open in
+    /// the Core: the build in use's model is never closed for it. `run` follows the stage, the lease and the freshness.
+    static func trialWindow(_ installer: ModelInstaller, _ manifest: ModelManifest, profile: DownloadProfile, into folder: URL, base: URL,
+                            id: ModelID, runtime: ProtectedRuntime, store: ModelStore, build: String, context: String, open: Bool,
+                            home: ModelManifest?, takeWait: TimeInterval?, run: TrialRun) async -> TrialWindow {
+        var installs = installer
+        installs.holdInstalls = false
+        installs.meter = nil
+        installs.background = nil
+        installs.split = nil
+        installs.firstByte = nil
+        installs.beforeInstall = nil
+        // a file the Core refuses inside the window is the trial's end, never downloaded again there
+        installs.redownloadRefused = false
+        // the app's open or a take's start ends the window between files (not now, no hold)
+        installs.beforeInstall = InstallGate { () async throws(RecognizerError) in
+            if await runtime.windowStopRequested { throw .sessionActive }
+        }
+        let work = installs
+        // 44.6 item 1: the free checks before any lease. A take on the open model is waited for by the window itself; an
+        // open of the trial needs no model open at all
+        run.stage = .wait
+        if open, runtime.openManifest != nil { return .ended(.sessionActive) }
+        run.stage = .lease
+        do throws(RecognizerError) {
+            return try await runtime.underLease(of: manifest, home: home, takeWait: takeWait,
+                                                keepsLease: { (w: TrialWindow) -> Bool in
+                                                    if case .installed = w { return open }
+                                                    return false
+                                                }) { (lease: LeaseRecord) async throws(RecognizerError) -> TrialWindow in
+                run.afterLease = true
+                // 38.6: the answer must name the folder the files came from
+                if let named = ProtectedRuntime.acceptedBase(lease.base.flatMap { URL(string: $0) }), !Self.sameFolder(named, base) {
+                    return .moved(named)
+                }
+                run.stage = .install
+                // fresh (44.1): no device form of the build was there before this install (or this process's own trial
+                // installed them). Decided before the install, so a refusal of the install itself is judged on fresh
+                // forms (decided after the install passed, a refused install would never be failed)
+                let before = profile.cpuFiles(manifest).filter { $0.isEncrypted && ModelInstaller.present($0, in: folder) }.count
+                run.fresh = before == 0 || FreshForms.contains(build)
+                do throws(RecognizerError) {
+                    _ = try await work.install(manifest, profile: profile, into: folder)
+                } catch {
+                    // a lease asked outside the window took the Core's lease: the build's own put back with
+                    // no request, and its installs once more (the files are on disk); else it ends the window
+                    // never once the window was asked to end (the app took the Core's lease back)
+                    if await runtime.windowStopRequested { throw RecognizerError.sessionActive }
+                    guard CoreFailure.isOtherBuildsLease(error), runtime.restoreCachedLease(manifest, force: true) else { throw error }
+                    _ = try await work.install(manifest, profile: profile, into: folder)
+                }
+                if before == 0 { FreshForms.installed(build) }
+                guard open else { return .installed }
+                if await runtime.windowStopRequested { throw RecognizerError.sessionActive }
+                let built = try ModelFolder.open(directory: folder, verifier: store.verifier, expecting: id)
+                try await runtime.trialOpen(built, context: context, run: run) { (stage: UpdateOutcomes.Stage?) in
+                    store.setSentinel(id, build: build, stage: stage)
+                }
+                return .installed
+            }
+        } catch {
+            return .ended(error)
+        }
+    }
+
+    /// 38.6 (SDK 4.1.0): whether a lease answer's folder is the one the files came from: the same build's folder (its
+    /// last path parts, `<build>/<folder>`) under a model root of Quran Lab's, whichever host serves it (the files are
+    /// the same on every host and each is held to the signed manifest).
+    static func sameFolder(_ named: URL, _ base: URL) -> Bool {
+        let a = named.path.split(separator: "/"), b = base.path.split(separator: "/")
+        let n = 3
+        guard a.count >= n, b.count >= n else { return named.path == base.path }
+        return Array(a.suffix(n)) == Array(b.suffix(n))
+    }
+
+    /// 18.4.1 step 4: the files fetched early from a folder an answer did not name are removed (CDN forms and their
+    /// working files; no device form is made before the answer).
+    static func removeFetched(_ manifest: ModelManifest, profile: DownloadProfile, in folder: URL) {
+        let fm = FileManager.default
+        for f in profile.cpuFiles(manifest) + profile.sampleFiles(manifest) {
+            try? fm.removeItem(at: folder.appendingPathComponent(f.path))
+            if !f.isEncrypted { try? fm.removeItem(at: folder.appendingPathComponent(f.localPath)) }
+        }
+        pruneWorkingFiles(folder)
+    }
+
+    /// SDK 4.1.0: an update's trial that ended in its window, acted on: failed (`buildFailed`), or not now
+    /// (no report, no failed download; a hold when it came after the new build's lease; device forms refused when they
+    /// were not fresh are removed). The CDN form stays with its owed record.
+    private func trialEnded(_ d: UpdateOutcomes.Decision, _ e: RecognizerError?, id: ModelID, build: String, version: String,
+                            folder: URL, owed: OwedDownload) -> Outcome {
+        let error = e ?? .offline("not now")
+        lastFailure.withLock { $0 = RunFailure(error: error, cause: ErrorCause.of(error, stage: "model_open")) }
+        if d.outcome == .failed {
+            OwedDownloads.remove(owed, root: store.root)
+            buildFailed(id, build: build, version: version, code: d.reportCode ?? "trial:open:other", folders: [folder])
+            return .failed(error)
+        }
+        endedNotNow(id, build: build, decision: d, error: e, folder: folder)
+        return .deferred("not now: the trial of \(build): \(error)")
+    }
+
+    /// 44.4, Not now: the trial ended (its sentinel cleared, its freshness gone); a hold when it came after the lease; the
+    /// device forms a not-fresh trial's open refused (`QLC_E_FILE`, `QLC_E_MANIFEST`) are removed, so the next trial
+    /// installs fresh ones.
+    nonisolated func endedNotNow(_ id: ModelID, build: String, decision d: UpdateOutcomes.Decision, error e: RecognizerError?, folder: URL) {
+        store.endTrial(id, build: build, holdSeconds: d.holdSeconds)
+        FreshForms.ended(build)
+        if let e, let f = CoreFailure.of(e), f.status == QLC_E_FILE || f.status == QLC_E_MANIFEST {
+            ProtectedRuntime.removeDeviceForms(folder)
+        }
+    }
+
+    /// SDK 4.1.0: a failed build, reported once (the issue `update_failed` with
+    /// `trial:<stage>:<code>`, `revision` its version; the failed-build record says it was sent) and recorded; its files
+    /// in both forms, its install record, its pending pointer, its owed records and its kept lease go (none of them is
+    /// the build in use's). It is neither downloaded nor tried again until the config names another build.
+    nonisolated func buildFailed(_ id: ModelID, build: String, version: String?, code: String, folders: [URL]) {
+        if store.recordFailed(id, build: build, code: code) {
+            issue.withLock { $0 }?("update_failed", code, (version?.isEmpty == false ? version : nil) ?? build)
+        }
+        for f in folders { try? FileManager.default.removeItem(at: f) }
+        store.dropPending(id, build: build)
+        for o in OwedDownloads.all(root: store.root) where o.model == id.name && o.build == build { OwedDownloads.remove(o, root: store.root) }
+        protected()?.forgetKeptLease(build)
+        FreshForms.ended(build)
+        store.setTrialMark(id, nil)
+    }
+
+    /// SDK 4.1.0: told a failed trial's issue and a fetch's security signal
+    /// (kind, code, revision); set by the Client (its issue queue, `flags.issues`).
+    nonisolated let issue = Locked<(@Sendable (_ kind: String, _ code: String, _ revision: String?) -> Void)?>(nil)
+
+    /// SDK 4.1.0: the sentinels a process left set, read once at this Client's start before
+    /// any other work of the update: each adds one to its build's deaths and is cleared. The first death is not now with a
+    /// hold; the second fails the build (`trial:<stage>:crash`). A trial of this process under way is no death.
+    nonisolated func sentinelsAtStart() {
+        // one reading per Client, whole before any caller goes on (the start's resume and the app's open may come at once)
+        sentinelsRead.withLock { (done: inout Bool) in
+            guard !done else { return }
+            done = true
+            readSentinels()
+        }
+    }
+
+    private nonisolated func readSentinels() {
+        for (id, mark) in store.deathsAtStart() {
+            let stage = mark.stage.flatMap { UpdateOutcomes.Stage(rawValue: $0) } ?? .open
+            let d = UpdateOutcomes.decide(stage, .platform("crash"), fresh: false, afterLease: true, crashes: mark.deaths)
+            if d.outcome == .failed {
+                var folders = [store.downloadFolder(id, cdnRevision: mark.build)]
+                if let r = store.pendingRevision(id), (store.sourceRevision(id, revision: r) ?? r) == mark.build {
+                    folders.append(store.base(id).appendingPathComponent(r))
+                }
+                let version = folders.lazy.compactMap { try? ModelManifest.read($0) }.first?.version
+                buildFailed(id, build: mark.build, version: version, code: d.reportCode ?? "trial:open:crash", folders: folders)
+            } else {
+                store.endTrial(id, build: mark.build, holdSeconds: d.holdSeconds)
+            }
+        }
+    }
+    private nonisolated let sentinelsRead = Locked(false)
+
+    /// SDK 4.1.0: the open part of a pending build's trial at the app's open (its install ran in an
+    /// earlier window): its lease as held or kept (no request), then under the sentinel the open, one warm chunk and the
+    /// close, and on passing the switch (`commit`: the current-build record written and read back) while the window
+    /// holds the new build's lease, which the switch keeps (44.5 item 6). The caller made the free checks (the files
+    /// complete, no model open, no take, the lease to be had with no request). The outcome is acted on: failed
+    /// (`buildFailed`), not now (`endedNotNow`; a pending folder whose forms were refused goes, so the next update
+    /// downloads and installs it fresh).
+    nonisolated func trialPending(_ folder: ModelFolder, id: ModelID, build: String, context: String, home: ModelManifest?,
+                                  commit: @escaping @Sendable () -> Bool) async -> UpdateOutcomes.Decision {
+        let run = TrialRun(stage: .lease, fresh: FreshForms.contains(build))
+        let store = self.store
+        var failure: RecognizerError?
+        if let runtime = protected() {
+            do throws(RecognizerError) {
+                _ = try await runtime.underLease(of: folder.manifest, home: home, takeWait: 0, offline: true,
+                                                 keepsLease: { (switched: Bool) -> Bool in switched }) {
+                    (_: LeaseRecord) async throws(RecognizerError) -> Bool in
+                    run.afterLease = true
+                    try await runtime.trialOpen(folder, context: context, run: run) { (stage: UpdateOutcomes.Stage?) in
+                        store.setSentinel(id, build: build, stage: stage)
+                    }
+                    // passed: the switch (44.2 item 3), under the new build's lease
+                    guard commit() else { throw RecognizerError.storageFailed("the current-build record was not written and read back") }
+                    return true
+                }
+            } catch {
+                failure = error
+            }
+        } else {
+            // 44.4: no runtime to open the build in: not now
+            run.stage = .open
+            failure = .offline(UpdateOutcomes.noRuntime + " to try the build")
+        }
+        let d = run.decide(failure)
+        switch d.outcome {
+        case .passed:
+            store.setTrialMark(id, nil)
+            FreshForms.ended(build)
+        case .failed:
+            buildFailed(id, build: build, version: folder.version, code: d.reportCode ?? "trial:open:other", folders: [folder.directory])
+        case .notNow:
+            let refused = failure.flatMap { CoreFailure.of($0) }.map { $0.status == QLC_E_FILE || $0.status == QLC_E_MANIFEST } ?? false
+            endedNotNow(id, build: build, decision: d, error: failure, folder: folder.directory)
+            if refused { store.dropPending(id, build: build) }
+        }
+        return d
+    }
+
+    /// SDK 4.1.0: a pending build's lease, asked in the background in a window between takes after the
+    /// app's open opened the build in use with no request for it; kept for the trial at the next open. One at a time per
+    /// build, never while its hold runs, its attempts on its own row (44.6).
+    nonisolated func leaseLater(_ m: ModelManifest, id: ModelID, build: String, home: ModelManifest?) {
+        guard let runtime = protected(), !store.trialHeld(id, build: build),
+              laterLeases.withLock({ $0.insert(build).inserted }) else { return }
+        let later = laterLeases
+        Task.detached(priority: .utility) {
+            defer { later.withLock { _ = $0.remove(build) } }
+            _ = try? await runtime.underLease(of: m, home: home, takeWait: nil) { (_: LeaseRecord) async throws(RecognizerError) -> Bool in true }
+        }
+    }
+    private nonisolated let laterLeases = Locked<Set<String>>([])
 
     /// What a download from the folder an earlier lease answer named came to while its lease was asked beside it.
     enum BesideLease: Sendable {
@@ -716,10 +1111,11 @@ actor ModelUpdater {
         }
     }
 
-    /// Where a build's files are fetched: only the model folder its lease answer names (18.4.5; qlab-api f7c5d2a),
+    /// Where a build's files are fetched: only the model folder its lease answer names (18.4.5),
     /// https and Quran Lab's own hosts (`ProtectedRuntime.acceptedBase`). Never the config, never the manifest's host:
     /// an answer without an acceptable base installs nothing. The lease comes first (18.4.1): without the build key
-    /// the Core installs nothing, so no ciphertext is fetched that could not be installed.
+    /// the Core installs nothing, so no ciphertext is fetched that could not be installed. SDK 4.1.0: never an update's
+    ///.
     static func leasedSource(_ client: CDNClient, _ runtime: ProtectedRuntime, _ manifest: ModelManifest, id: ModelID,
                              revision: String) async throws(RecognizerError) -> CDNFileSource {
         let lease = try await runtime.ensureLease(manifest)

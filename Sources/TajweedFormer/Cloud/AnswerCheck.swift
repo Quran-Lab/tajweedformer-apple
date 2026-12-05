@@ -36,8 +36,8 @@ enum AnswerCheck {
     static let statusNames: [Int: String] = [Core.arg: "arg", Core.nomem: "nomem", Core.storage: "storage", Core.keystore: "keystore",
                                              Core.busy: "busy", Core.file: "file", Core.engine: "engine"]
 
-    /// The check a failed `qlc_lease_accept` names, from its status and `qlc_detail`. The Core (core.c `build_key_for`,
-    /// c3 to c6) answers a lease whose anchor is at or past its `exp` `QLC_E_NEEDS_CONNECTION` with `QLC_D_LEASE_EXPIRED`,
+    /// The check a failed `qlc_lease_accept` names, from its status and `qlc_detail`. The Core (c3 to c6)
+    /// answers a lease whose anchor is at or past its `exp` `QLC_E_NEEDS_CONNECTION` with `QLC_D_LEASE_EXPIRED`,
     /// a node certificate past its window `QLC_E_NEEDS_CONNECTION` with 17, a lease the key store cannot unwrap
     /// `QLC_E_KEYSTORE` with 32, every other refusal of the lease `QLC_E_LEASE` with its detail. 4.0.2 named only the
     /// status (the reports "lease, expired, -5").
