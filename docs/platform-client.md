@@ -229,6 +229,8 @@ the day; a day stamp on the device), not at every launch, so the server counts d
      aside. An install that 2.0.1 had set aside for silence or a late chunk is tested again and promoted again.
 6. **Quran Lab can keep an accelerator off** on matching devices (by device, chip, OS build, delegate or model
    revision) through the signed config; a promoted device then goes back to the CPU at its next session.
+   An app can keep it off for its own Client (Apple 4.1.1: `TajweedClientOptions(accelerator: false)`): nothing of
+   steps 2 and 3 runs, no build prepared earlier is loaded, and every take runs on the CPU engine.
 7. **Quran Lab hears about every incident.** A failed promotion and an in-session switch are each also sent
    as an issue report (`promotion_failed`, `accelerator_failover`) with what is needed to investigate: the
    stage and cause, the error's domain, code and message (paths removed), the chunk and its deadline, the

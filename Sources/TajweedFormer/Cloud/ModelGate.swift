@@ -91,12 +91,19 @@ final class ModelGate: Sendable {
         /// refusal an earlier SDK remembered.
         var hostRole: String? = nil
         var fallback: Bool? = nil
+        /// SDK 4.1.1: the developer key the refused request was made under (`KeyBuilds.tag`). Nil: a
+        /// refusal an earlier SDK remembered, which is the key's that owns the stored state (`ConfigStore.stateOwner`).
+        var key: String? = nil
 
         var error: RecognizerError { .serverRejected(status: status, code: code, message: message, reason: reason) }
     }
 
     private let file: JSONFile<Refusal>
     private let state: Locked<StoredRead<Refusal>>
+    /// SDK 4.1.1: the key of this gate's Client (`KeyBuilds.tag`): a refusal remembered for another
+    /// key of the storage folder is not this Client's, and neither stops nor is cleared by it. Nil: a gate of no key, which
+    /// takes every remembered refusal, as before 4.1.1.
+    private let key: String?
     /// Every model build the SDK holds: `<storage>/models`.
     private let models: URL
     /// The mark that a removal is owed (3.1.5): written by a stop, kept on the device, and taken away only when
@@ -115,9 +122,16 @@ final class ModelGate: Sendable {
     /// For tests: whether the device refuses to remove the model files now (a storage error).
     static let refusesRemoval = Locked<(@Sendable () -> Bool)?>(nil)
 
-    init(storage: URL) {
+    /// `key`: the Client's key (`KeyBuilds.tag`), nil for a gate of no key; `owner`: the key that owns a refusal an earlier
+    /// SDK remembered with no key (`ConfigStore.stateOwner`), written into it here so its owner stays as found now.
+    init(storage: URL, key: String? = nil, owner: String? = nil) {
         file = JSONFile(url: storage.appendingPathComponent("cloud/model-stop.json"))
-        let loaded = Self.load(file)
+        self.key = key
+        if key != nil, case .value(var r) = Self.load(file, key: nil), r.key == nil {
+            r.key = owner ?? key
+            file.write(r)
+        }
+        let loaded = Self.load(file, key: key)
         state = Locked(loaded)
         // a refusal that cannot be read now owes nothing by itself: no model is opened or downloaded while it
         // cannot be read (`unreadable`), and it is read again at the next call
@@ -234,14 +248,16 @@ final class ModelGate: Sendable {
         if !isOpen { removeOwedModels() }
     }
 
-    /// The remembered refusal as the device has it, in three results.
-    private static func load(_ file: JSONFile<Refusal>) -> StoredRead<Refusal> {
+    /// The remembered refusal as the device has it, in three results. SDK 4.1.1 (50.2 item 2): one remembered for another
+    /// key than `key` is none for this Client (its file stays, the other key's).
+    private static func load(_ file: JSONFile<Refusal>, key: String?) -> StoredRead<Refusal> {
         let read = file.read()
         // damaged is taken as not there here (bytes that were read and are not a refusal), as before 3.1.4: a
         // damaged file and a deleted one must not behave differently, and a refusal that is still in force comes
         // back with the server's next answer. A file the system does not give (refused) is held: no model is
         // opened and nothing is downloaded until it reads.
         if case .unreadable(.damaged) = read { return .missing }
+        if let key, case .value(let r) = read, let owner = r.key, owner != key { return .missing }
         return read
     }
 
@@ -249,11 +265,11 @@ final class ModelGate: Sendable {
     /// A refusal that could not be read when the Client was made and reads now owes the removal of the model files,
     /// as one that was read then does (the start marks it owed; this is the same mark, a little later).
     private func current() -> StoredRead<Refusal> {
-        let file = self.file
+        let file = self.file, key = self.key
         var readNow = false
         let now = state.withLock { (s: inout StoredRead<Refusal>) -> StoredRead<Refusal> in
             if s.isUnreadable {
-                s = Self.load(file)
+                s = Self.load(file, key: key)
                 readNow = !s.isUnreadable
             }
             return s
@@ -289,7 +305,7 @@ final class ModelGate: Sendable {
         // 4.0.1 (28.7): the request that brought it (this runs inside its operation)
         let t = RequestTrace.last
         let r = Refusal(status: status, code: code, message: message, reason: reason, from: from, hostRole: t?.role.rawValue,
-                        fallback: t?.fallback)
+                        fallback: t?.fallback, key: key)
         // a new refusal is the server's newest word: it is remembered also over a file that cannot be read now
         let changed = state.withLock { (s: inout StoredRead<Refusal>) -> Bool in
             defer { s = .value(r) }

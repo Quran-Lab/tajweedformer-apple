@@ -277,8 +277,11 @@ actor TokenProvider {
         attestBackoff.withLock { $0.throttled && $0.failures > 0 } || attestState.withLock { $0.owed && $0.history.last?.cls == .transientApple }
     }
 
+    /// A stored token this Client may send: issued under its key for this app, valid for another hour, and (SDK 4.1.1,
+    /// contract 50.2 item 1) not one whose payload names another key (another key's Client of this storage folder
+    /// stored it); one that names no key is kept, as before.
     private func usable(_ t: APIToken?) -> APIToken? {
-        guard let t, t.keyID == Self.keyID(key), t.app == appID,
+        guard let t, t.keyID == Self.keyID(key), t.app == appID, KeyBuilds.tokenUse(keyID: KeyBuilds.keyID(key), token: t.token),
               t.expiresAt.timeIntervalSinceNow > 3600 else { return nil }
         return t
     }

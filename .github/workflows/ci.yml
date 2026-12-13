@@ -5,6 +5,10 @@ name: CI
 # macOS, package builds for iOS, the iOS Simulator and macOS, the example program, and a consumer package with the
 # README's install line and quick start. The tests that need the Core's test release or a protected test build (Quran
 # Lab's own) skip with the published Core.
+#
+# Xcode: every job runs the newest released Xcode the hosted runners offer (the xcode-27 image), and the package builds
+# also with Xcode 26.1 (Swift 6.2) on the macos-26 image: its type checker gave up on two expressions of 4.1.0 that
+# newer compilers take, so a build with the newest Xcode alone did not show it.
 
 on:
   push:
@@ -24,12 +28,12 @@ env:
 jobs:
   macos:
     name: swift test (macOS)
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && swift --version
+      - name: Xcode (the newest released one)
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)" && xcodebuild -version && swift --version
       - name: GitHub token for the COpus release asset
         run: printf 'machine api.github.com login x-access-token password %s\n' "$GH_TOKEN" > ~/.netrc && chmod 600 ~/.netrc
       - name: The Core's binary target (resolved from cdn.quranlab.ai and checked by SwiftPM)
@@ -64,12 +68,12 @@ jobs:
     # (the marked region of examples/QuickStart/Sources/QuickStart/QuickStart.swift) in its own target.
     name: A consumer package builds (install line and quick start)
     if: github.event_name != 'pull_request'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && swift --version
+      - name: Xcode (the newest released one)
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)" && xcodebuild -version && swift --version
       - name: GitHub token for the COpus release asset
         run: printf 'machine api.github.com login x-access-token password %s\n' "$GH_TOKEN" > ~/.netrc && chmod 600 ~/.netrc
       - name: Build
@@ -92,13 +96,28 @@ jobs:
           swift build
 
   builds:
-    name: iOS and macOS builds
-    runs-on: macos-26
+    name: iOS and macOS builds (Xcode ${{ matrix.xcode }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the newest released Xcode the hosted runners offer
+          - xcode: newest
+            runner: xcode-27
+            apps: Xcode_*.app
+          # Xcode 26.1 (Swift 6.2), whose type checker is stricter than the newest one's
+          - xcode: "26.1"
+            runner: macos-26
+            apps: Xcode_26.1*.app
     steps:
       - uses: actions/checkout@v4
       - name: Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+        run: |
+          x=$(ls -d /Applications/${{ matrix.apps }} 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          test -n "$x" || { echo "::error::no /Applications/${{ matrix.apps }} on ${{ matrix.runner }}"; exit 1; }
+          sudo xcode-select -s "$x" && xcodebuild -version
       - name: GitHub token for the COpus release asset
         run: printf 'machine api.github.com login x-access-token password %s\n' "$GH_TOKEN" > ~/.netrc && chmod 600 ~/.netrc
       - name: The example program (examples/QuickStart) builds
@@ -111,6 +130,14 @@ jobs:
           test -n "$found" || { echo "::error::PrivacyInfo.xcprivacy is not in the iOS build's products"; exit 1; }
           plutil -lint "$found"
       - name: Package, iOS Simulator (arm64)
-        run: xcodebuild -scheme TajweedFormer -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" ARCHS=arm64 build CODE_SIGNING_ALLOWED=NO
+        # an image can hold no simulator runtime for an older Xcode (macos-26 had none for Xcode 26.1.1 on 2026-12-13,
+        # and xcodebuild then finds no iOS Simulator destination): that Xcode downloads its own iOS platform first
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          if ! xcrun simctl list runtimes | grep -q "^iOS $sdk "; then
+            echo "no iOS $sdk simulator runtime on this image: xcodebuild -downloadPlatform iOS"
+            xcodebuild -downloadPlatform iOS
+          fi
+          xcodebuild -scheme TajweedFormer -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" ARCHS=arm64 build CODE_SIGNING_ALLOWED=NO
       - name: Package, macOS
         run: xcodebuild -scheme TajweedFormer -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd" build CODE_SIGNING_ALLOWED=NO
