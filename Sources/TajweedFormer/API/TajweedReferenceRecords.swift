@@ -110,18 +110,47 @@ public struct TajweedReferenceCrossAyah: Sendable, Hashable {
 /// Contract 43.5.4: the canonical JSON of an ayah's record, as every SDK's tests compare it with the vectors (keys in
 /// the tables' order, no whitespace, ASCII with no escapes, `null` for no wajh). The names are printable ASCII with no
 /// quote or backslash (the reader refuses any other), so nothing needs escaping.
+///
+/// SDK 4.1.1: each string is built in short statements, one part at a time. In 4.1.0 `record` and `word` were one
+/// expression each, a chain of `+` over interpolated strings and `map(...).joined(separator:)`, and Swift 6.2's type
+/// checker (Xcode 26.1.1) gave up on both ("unable to type-check this expression in reasonable time"), so the SDK did
+/// not compile there. The bytes are the same.
 enum ReferenceJSON {
     static func record(surah: Int, ayah: Int, words: [TajweedReferenceWord], cross: TajweedReferenceCrossAyah) -> String {
-        "{\"surah\":\(surah),\"ayah\":\(ayah),\"words\":[" + words.map(word).joined(separator: ",") + "],\"crossAyah\":{\"previous\":["
-            + cross.previous.map(form).joined(separator: ",") + "],\"next\":[" + cross.next.map(form).joined(separator: ",") + "]}}"
+        var s = "{\"surah\":\(surah),\"ayah\":\(ayah),\"words\":"
+        s += list(words, word)
+        s += ",\"crossAyah\":{\"previous\":"
+        s += list(cross.previous, form)
+        s += ",\"next\":"
+        s += list(cross.next, form)
+        s += "}}"
+        return s
     }
 
-    static func ints(_ a: [Int]) -> String { "[" + a.map(String.init).joined(separator: ",") + "]" }
+    /// `[a,b,c]`: each item's JSON, comma separated.
+    static func list<T>(_ items: [T], _ json: (T) -> String) -> String {
+        var s = "["
+        for (i, item) in items.enumerated() {
+            if i > 0 { s += "," }
+            s += json(item)
+        }
+        s += "]"
+        return s
+    }
+
+    static func ints(_ a: [Int]) -> String { list(a) { (n: Int) -> String in String(n) } }
 
     static func word(_ w: TajweedReferenceWord) -> String {
-        "{\"index\":\(w.index),\"offset\":\(w.offset),\"units\":\(ints(w.units)),\"flags\":[" + w.flags.map(flags).joined(separator: ",")
-            + "],\"madd\":[" + w.madd.map(madd).joined(separator: ",") + "],\"forms\":[" + w.forms.map(form).joined(separator: ",")
-            + "],\"stoppableAfter\":\(w.stoppableAfter)}"
+        var s = "{\"index\":\(w.index),\"offset\":\(w.offset),\"units\":"
+        s += ints(w.units)
+        s += ",\"flags\":"
+        s += list(w.flags, flags)
+        s += ",\"madd\":"
+        s += list(w.madd, madd)
+        s += ",\"forms\":"
+        s += list(w.forms, form)
+        s += ",\"stoppableAfter\":\(w.stoppableAfter)}"
+        return s
     }
 
     static func flags(_ f: TajweedReferenceUnitFlags) -> String {
@@ -129,12 +158,24 @@ enum ReferenceJSON {
     }
 
     static func madd(_ m: TajweedReferenceMadd) -> String {
-        "{\"unit\":\(m.unit),\"maddClass\":\"\(m.maddClass.rawValue)\",\"kind\":\"\(m.kind.rawValue)\",\"allowed\":\(ints(m.allowed)),"
-            + "\"accepted\":\(ints(m.accepted)),\"canonical\":\(m.canonical),\"maddLetter\":\(m.maddLetter)}"
+        var s = "{\"unit\":\(m.unit),\"maddClass\":\"\(m.maddClass.rawValue)\",\"kind\":\"\(m.kind.rawValue)\",\"allowed\":"
+        s += ints(m.allowed)
+        s += ",\"accepted\":"
+        s += ints(m.accepted)
+        s += ",\"canonical\":\(m.canonical),\"maddLetter\":\(m.maddLetter)}"
+        return s
     }
 
     static func form(_ f: TajweedReferenceForm) -> String {
-        "{\"start\":\"\(f.start.rawValue)\",\"end\":\"\(f.end.rawValue)\",\"mode\":\"\(f.mode.rawValue)\",\"crossAyah\":\(f.crossAyah),"
-            + "\"wajh\":" + (f.wajh.map { "\"\($0)\"" } ?? "null") + ",\"units\":\(ints(f.units))}"
+        var s = "{\"start\":\"\(f.start.rawValue)\",\"end\":\"\(f.end.rawValue)\",\"mode\":\"\(f.mode.rawValue)\",\"crossAyah\":\(f.crossAyah),\"wajh\":"
+        if let wajh = f.wajh {
+            s += "\"\(wajh)\""
+        } else {
+            s += "null"
+        }
+        s += ",\"units\":"
+        s += ints(f.units)
+        s += "}"
+        return s
     }
 }

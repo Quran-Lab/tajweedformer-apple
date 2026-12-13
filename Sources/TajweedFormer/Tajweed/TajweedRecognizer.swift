@@ -292,6 +292,13 @@ actor TajweedRecognizer {
         guard !acceleratorSetUp else { return }
         acceleratorSetUp = true
         let ctx = context
+        // SDK 4.1.1: the app turned the accelerator off (`TajweedClientOptions.accelerator`): no promotion at all, so no
+        // download, compile or self-test, and no build prepared earlier is loaded (takes lease one through the
+        // controller only, which is never made here). The install's profile has no CoreML files either (`neuralEngine`)
+        guard Self.acceleratorOn else {
+            if requested == .neuralEngine { throw .neuralEngineUnavailable("the app turned the accelerator off (TajweedClientOptions.accelerator)") }
+            return
+        }
         // SDK 4.0.5 (developer report, item 2): a `.cpu` engine (`.exact`) still runs the default build's promotion in
         // the background, so a later Session of `.auto` finds it promoted; its own takes stay on the CPU engine
         // (`startTake` leases a build for `.automatic` only), and it never loads a build it will not use
@@ -378,6 +385,10 @@ actor TajweedRecognizer {
 
     /// SDK 4.0.5: whether an engine sets up the Neural Engine's promotion: an `.automatic` one as before, and a `.cpu`
     /// one (`.exact`) too, for the default build (never for a CPU-only context).
+    /// SDK 4.1.1: the app's `TajweedClientOptions.accelerator` (the configuration's `neuralEngine`). False: no engine of
+    /// this process prepares, loads or runs a Neural Engine build.
+    static var acceleratorOn: Bool { QuranLab.configuration.options.neuralEngine }
+
     static func setsUpPromotion(requested: Backend, context: String) -> Bool {
         requested == .exact ? !ModelContexts.isCPUOnly(context) : mayUseAccelerator(requested: requested, context: context)
     }

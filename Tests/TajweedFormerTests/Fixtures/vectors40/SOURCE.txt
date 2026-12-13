@@ -71,6 +71,11 @@ Contract release 4.1.0 (1.23.6):
   sdk_4.0.0/reference_vectors/ copied whole and byte for byte: 41 vector records, index.json, table.zfx of 24,476
   bytes, SHA-256 c421c943bb906f0e03e6e690f494b7b085ee8d2fb7597574fe88ebe28680c9ec.
 
+SDK 4.1.1, contract commit b42ebe18 (1.34.0, branch key-builds-50, PR #5; not in a contract release yet):
+- key_builds_50.json, for KeyBuilds50VectorTests: KEY_BUILDS_50.md section 50, a key's own builds (made by
+  sdk_4.0.0/tools/keybuilds50.py): key_id 12, token 9, stored 6, in_use 16, prune_keeps 5 run through the SDK's code;
+  lease 14 is qlab-api's (50.3), not run here. SHA-256 ca5f02429a922729043a1fca128f8a028bb30847ae5e39410bb0af431a6cd376.
+
 Made for these tests, not copied:
 - grace_seq.json: the lease bytes of grace.json's 15 sequences, made by the C SDK's grace generator from the
   contract's test keys (lease.json's install, the test release 4.0.0-c1's K_core, the test signer).

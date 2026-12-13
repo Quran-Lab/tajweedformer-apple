@@ -50,6 +50,45 @@ final class ReferenceFetchTests: XCTestCase {
         }
     }
 
+    /// SDK 4.1.1: the build's own table is installed between takes. When a take on the model outlasts the call's wait
+    /// (`ModelUpdater.appTakeWait`, the install's `sessionActive`), fetch() is `session_open`, never a download's failure.
+    /// To 4.1.0 it was `download_failed` (download, other), "when the network is back": an app recording with no pause got
+    /// it on every try (the public repository's issue 2, on 4.0.5).
+    func testAFetchDuringATakeThatOutlastsTheWaitIsSessionOpen() async throws {
+        let r = try Self.reference { (_: ModelFolder, _: ModelManifest.File) async throws -> Void in
+            throw RecognizerError.sessionActive
+        }
+        do {
+            try await r.fetch()
+            XCTFail("a take still running: the table is not installed now")
+        } catch {
+            XCTAssertEqual(error.code, "session_open", "\(error)")
+            XCTAssertNotEqual(error.cause?.stage, "download")
+            XCTAssertFalse(r.isDownloaded)
+        }
+        // the take has ended: the next fetch() installs it
+        let next = try Self.reference { (_: ModelFolder, _: ModelManifest.File) async throws -> Void in }
+        do {
+            try await next.fetch()
+            XCTFail("the stand-in download wrote no file")
+        } catch {
+            XCTAssertEqual(error.code, "reference_missing", "\(error)")
+        }
+    }
+
+    /// SDK 4.1.1: a fetch whose task the app cancelled is `cancelled`, not a failed download.
+    func testACancelledFetchIsCancelled() async throws {
+        let r = try Self.reference { (_: ModelFolder, _: ModelManifest.File) async throws -> Void in
+            throw RecognizerError.cancelled
+        }
+        do {
+            try await r.fetch()
+            XCTFail("cancelled")
+        } catch {
+            XCTAssertEqual(error.code, "cancelled", "\(error)")
+        }
+    }
+
     func testEachReferenceMissingNamesWhereItCameFrom() async throws {
         let r = try Self.reference(download: nil)
         do {

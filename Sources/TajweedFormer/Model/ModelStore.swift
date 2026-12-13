@@ -11,26 +11,138 @@ import QuranLabCore
 /// Since 3.1.0 the store opens only a build this Client downloaded itself (the install record, `InstallRecord`):
 /// a revision folder without a valid record of this device is not opened, it is deleted, and the build is
 /// downloaded. The app bundle is no longer a source of a model (`QuranLabModels/<model id>/` was, to 3.0.1).
+///
+/// SDK 4.1.1: the pointer files are the current-build record of one key, and each key has
+/// its own (`records`): a Client opens, trials against, re-leases and keeps only its own key's build in use. The pointer
+/// files beside the revisions are the record of the key `cloud/record-key` names (`plainKey`): the key that owned the
+/// stored state when the first Client of 4.1.1 started here (`claimRecords`), so an install with one key keeps its
+/// files where they always were. Every other key keeps its record in `<model>/.keys/<key>/`. The revision folders stay
+/// shared: any key whose record names a build uses its folder, and a prune keeps every build that any key's record names.
 struct ModelStore: Sendable {
     let root: URL
     let verifier: ManifestVerifier
     let updates: UpdatePolicy
     /// Where the device key of the install record lives.
     let installKeys: any InstallKeyStoring
+    /// SDK 4.1.1: the key whose current-build records this store reads and writes
+    /// (`KeyBuilds.tag`). Nil: a store of no key (no Client's key), which reads the pointer files beside the revisions,
+    /// as every store did before 4.1.1.
+    let key: String?
+    /// The key whose records are the pointer files beside the revisions (`cloud/record-key`), as the store found it when
+    /// it was made; nil while no key holds them (they are then no key's, and every key keeps its own in `.keys`).
+    let plainKey: String?
 
     init(config: QuranLab.Configuration) {
         root = config.storageDirectory.appendingPathComponent("models")
         verifier = .standard
         updates = config.options.updates
         installKeys = KeychainInstallKeyStore(file: KeychainInstallKeyStore.fileURL(storage: config.storageDirectory))
+        key = nil
+        plainKey = nil
     }
 
     init(root: URL, verifier: ManifestVerifier, updates: UpdatePolicy = .automatic,
-         installKeys: any InstallKeyStoring = KeychainInstallKeyStore()) {
+         installKeys: any InstallKeyStoring = KeychainInstallKeyStore(), key: String? = nil) {
         self.root = root
         self.verifier = verifier
         self.updates = updates
         self.installKeys = installKeys
+        self.key = key
+        plainKey = key == nil ? nil : Self.readPlainKey(root: root)
+    }
+
+    /// SDK 4.1.1: the folder of each model that holds the other keys' current-build records (`<model>/.keys/<key>/`).
+    static let keysFolder = ".keys"
+    static let pointers = ["current", "previous", "pending"]
+
+    /// SDK 4.1.1: where this store's key keeps its current-build record of `id` (`current`,
+    /// `previous`, `pending`): the model's folder itself for the key that holds the plain records (and for a store of no
+    /// key), else `<model>/.keys/<key>/`.
+    func records(_ id: ModelID) -> URL { records(of: base(id)) }
+
+    private func records(of base: URL) -> URL {
+        guard let key, key != plainKey else { return base }
+        return base.appendingPathComponent(Self.keysFolder, isDirectory: true).appendingPathComponent(key, isDirectory: true)
+    }
+
+    /// Every folder of `id` that holds a current-build record: the model's folder (the plain records) and each key's in
+    /// `.keys`.
+    func recordFolders(_ id: ModelID) -> [URL] { Self.recordFolders(base(id)) }
+
+    private static func recordFolders(_ base: URL) -> [URL] {
+        let keys = base.appendingPathComponent(keysFolder, isDirectory: true)
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: keys.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+        return [base] + names.map { keys.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    /// The revisions any key's current-build record of `id` names (its current, previous and pending), the plain records
+    /// included: the files of these builds stay (50.2 item 4).
+    func namedRevisions(_ id: ModelID) -> Set<String> {
+        var out = Set<String>()
+        for dir in recordFolders(id) { for p in Self.pointers { if let r = pointer(dir, p) { out.insert(r) } } }
+        return out
+    }
+
+    /// Whether a current-build record of `id` other than this store's own names `revision`.
+    private func namedByOthers(_ id: ModelID, _ revision: String) -> Bool {
+        let own = records(id).standardizedFileURL.path
+        return recordFolders(id).contains { dir in
+            dir.standardizedFileURL.path != own && Self.pointers.contains { pointer(dir, $0) == revision }
+        }
+    }
+
+    /// SDK 4.1.1: the file that names the key whose records are the pointer files beside the revisions.
+    static func plainKeyFile(root: URL) -> URL { root.deletingLastPathComponent().appendingPathComponent("cloud/record-key") }
+
+    /// The key `cloud/record-key` names, nil when none is named (or it cannot be read now: every key then keeps its own
+    /// record in `.keys`, and the plain records, no key's, keep their builds).
+    static func readPlainKey(root: URL) -> String? {
+        let v = (try? String(contentsOf: plainKeyFile(root: root), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let v, !v.isEmpty, !v.contains("/"), !v.hasPrefix(".") else { return nil }
+        return v
+    }
+
+    /// SDK 4.1.1, at a keyed Client's start before its store is made: while no key holds the
+    /// plain records, they become the records of `owner`, the key that owns the stored state (`ConfigStore.stateOwner`;
+    /// nil: `key`). A record written before 4.1.1 names no key: it is that key's record, and that key's Client adopts it
+    /// where it is. A key that already keeps a record of its own in `.keys` keeps it: its record wins over one written
+    /// before 4.1.1, and takes the plain place. Returns the models whose record became `key`'s own (adopted).
+    @discardableResult
+    static func claimRecords(root: URL, key: String, owner: String?) -> [String] {
+        guard readPlainKey(root: root) == nil else { return [] }
+        let owner = owner ?? key
+        let fm = FileManager.default
+        let file = plainKeyFile(root: root)
+        do {
+            try StorageProtection.makeFolder(file.deletingLastPathComponent())
+            try Data(owner.utf8).write(to: file, options: StorageProtection.atomic)
+        } catch {
+            // no key holds the plain records yet: each key keeps its own in `.keys` meanwhile, and this is tried at the next
+            // start
+            return []
+        }
+        ownership.lock()
+        defer { ownership.unlock() }
+        var adopted: [String] = []
+        for name in ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).sorted() where !name.hasPrefix(".") {
+            let b = root.appendingPathComponent(name, isDirectory: true)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: b.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let kept = b.appendingPathComponent(keysFolder, isDirectory: true).appendingPathComponent(owner, isDirectory: true)
+            if readPointer(kept, "current") != nil {
+                // the owning key's own record wins: it takes the plain place, the record written before 4.1.1 goes
+                for p in pointers {
+                    try? fm.removeItem(at: b.appendingPathComponent(p))
+                    if fm.fileExists(atPath: kept.appendingPathComponent(p).path) {
+                        try? fm.moveItem(at: kept.appendingPathComponent(p), to: b.appendingPathComponent(p))
+                    }
+                }
+                try? fm.removeItem(at: kept)
+            } else if owner == key, readPointer(b, "current") != nil {
+                adopted.append(name)
+            }
+        }
+        return adopted
     }
 
     /// The store of the Client in force: its server client's (with that client's key store), else one over the
@@ -88,7 +200,7 @@ struct ModelStore: Sendable {
     /// The cached revision to use: the pinned one if pinned, else `current`.
     func cachedDirectory(_ id: ModelID) -> URL? {
         let revision: String?
-        if case .pinned(let r) = updates { revision = r } else { revision = pointer(base(id), "current") }
+        if case .pinned(let r) = updates { revision = r } else { revision = pointer(records(id), "current") }
         guard let revision, Self.safeName(revision) else { return nil }
         let dir = base(id).appendingPathComponent(revision)
         return FileManager.default.fileExists(atPath: dir.path) ? dir : nil
@@ -131,12 +243,12 @@ struct ModelStore: Sendable {
         }
     }
 
-    /// Deletes a revision folder that is not the Client's, and the pointer files that name it.
+    /// Deletes a revision folder that is not the Client's, and the pointer files of this key's record that name it.
     func discard(_ id: ModelID, folder: URL) {
         let fm = FileManager.default
         try? fm.removeItem(at: folder)
-        let b = base(id)
-        for p in ["current", "previous", "pending"] where pointer(b, p) == folder.lastPathComponent {
+        let b = records(id)
+        for p in Self.pointers where pointer(b, p) == folder.lastPathComponent {
             try? fm.removeItem(at: b.appendingPathComponent(p))
         }
     }
@@ -195,7 +307,7 @@ struct ModelStore: Sendable {
     }
 
     static func safeName(_ s: String) -> Bool {
-        !s.isEmpty && !s.contains("/") && !s.hasPrefix(".") && !["current", "previous", "pending"].contains(s)
+        !s.isEmpty && !s.contains("/") && !s.hasPrefix(".") && !pointers.contains(s)
     }
 
     /// The download folder for a CDN revision (kept across launches so a download resumes).
@@ -219,7 +331,8 @@ struct ModelStore: Sendable {
         }
         do {
             if fm.fileExists(atPath: final.path) {
-                if pointer(base(id), "current") == m.revision {
+                // SDK 4.1.1 (50.2 item 4): or another key's record names it: its folder is shared, never replaced
+                if pointer(records(id), "current") == m.revision || namedByOthers(id, m.revision) {
                     // the same revision is in use: keep it, add any file it lacks (another context)
                     for f in m.files {
                         let src = folder.appendingPathComponent(f.localPath), dst = final.appendingPathComponent(f.localPath)
@@ -241,20 +354,23 @@ struct ModelStore: Sendable {
         return try ModelFolder.open(directory: final, verifier: verifier, expecting: id)
     }
 
-    func pointer(_ base: URL, _ name: String) -> String? {
+    func pointer(_ base: URL, _ name: String) -> String? { Self.readPointer(base, name) }
+
+    static func readPointer(_ base: URL, _ name: String) -> String? {
         // unreadable is taken as not there here, because the worst it costs is that the model is downloaded again;
         // while the install record or the manifest of a build cannot be read, that build is neither deleted nor
         // replaced (`standing`)
         let v = (try? String(contentsOf: base.appendingPathComponent(name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let v, Self.safeName(v) else { return nil }
+        guard let v, safeName(v) else { return nil }
         return v
     }
 
     /// Makes `revision` current (the old current becomes previous) and drops everything else but a pending revision
     /// and resumable downloads.
     func activate(_ id: ModelID, revision: String) throws(RecognizerError) {
-        let b = base(id)
+        let b = records(id)
         do {
+            try StorageProtection.makeFolder(b)
             if let old = pointer(b, "current"), old != revision {
                 try Data(old.utf8).write(to: b.appendingPathComponent("previous"), options: StorageProtection.atomic)
             }
@@ -269,12 +385,13 @@ struct ModelStore: Sendable {
         prune(id)
     }
 
-    /// Keeps current, previous and pending; removes other revisions (downloads in progress stay).
+    /// Keeps current, previous and pending; removes other revisions (downloads in progress stay). SDK 4.1.1 (contract
+    /// 50.2 item 4): the builds of every key's record are kept, and of the record written before 4.1.1.
     func prune(_ id: ModelID) {
         let fm = FileManager.default
         let b = base(id)
-        var keep: Set<String> = ["current", "previous", "pending"]
-        for p in ["current", "previous", "pending"] { if let r = pointer(b, p) { keep.insert(r) } }
+        var keep = Set(Self.pointers + [Self.keysFolder])
+        keep.formUnion(namedRevisions(id))
         for name in (try? fm.contentsOfDirectory(atPath: b.path)) ?? [] where !keep.contains(name) && !name.hasPrefix(".download-") {
             try? fm.removeItem(at: b.appendingPathComponent(name))
         }
@@ -294,7 +411,8 @@ struct ModelStore: Sendable {
     /// - the ids in `keeping` stay whatever they hold: the id of a Model that is open (`ModelsInUse`, and the Core's
     ///   open model), of the model a Client is opening, and of a download under way (an install running, or ranges
     ///   the background session still carries);
-    /// - an install that is pinned (`UpdatePolicy.pinned`; a version pin is the caller's to check) stays as it is.
+    /// - an install that is pinned (`UpdatePolicy.pinned`; a version pin is the caller's to check) stays as it is;
+    /// - SDK 4.1.1: an id another key's record names a build of stays (that key's model in use).
     @discardableResult
     func removeOtherModels(inUse model: ModelFolder, keeping: Set<String> = []) -> [String] {
         if case .pinned = updates { return [] }
@@ -308,10 +426,20 @@ struct ModelStore: Sendable {
         for name in ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).sorted()
             where name != id.name && !name.hasPrefix(".") && !keeping.contains(name) {
             let other = root.appendingPathComponent(name)
-            guard Self.isStoreFolder(other) else { continue }
+            guard Self.isStoreFolder(other), !heldByOtherKeys(ModelID(name, repository: "", folder: "")) else { continue }
             if (try? fm.removeItem(at: other)) != nil { removed.append(name) }
         }
         return removed
+    }
+
+    /// Whether a key other than this store's has a current-build record of `id`. The plain records while no key holds
+    /// them are no key's (an earlier SDK's move to another id left them), and go as before.
+    private func heldByOtherKeys(_ id: ModelID) -> Bool {
+        let own = records(id).standardizedFileURL.path, plain = base(id).standardizedFileURL.path
+        return recordFolders(id).contains { dir in
+            let path = dir.standardizedFileURL.path
+            return path != own && (path != plain || plainKey != nil) && pointer(dir, "current") != nil
+        }
     }
 
     /// The model id whose store folder holds `dir` (`models/<id>/...`), when it is in this store.
@@ -336,8 +464,13 @@ struct ModelStore: Sendable {
             var sub: ObjCBool = false
             let item = dir.appendingPathComponent(name)
             guard fm.fileExists(atPath: item.path, isDirectory: &sub) else { return false }
-            if ["current", "previous", "pending"].contains(name) {
+            if Self.pointers.contains(name) {
                 if sub.boolValue { return false }
+                continue
+            }
+            // SDK 4.1.1: the keys' current-build records
+            if name == Self.keysFolder {
+                if !sub.boolValue { return false }
                 continue
             }
             guard sub.boolValue else { return false }
@@ -351,7 +484,7 @@ struct ModelStore: Sendable {
         return models > 0
     }
 
-    func currentRevision(_ id: ModelID) -> String? { pointer(base(id), "current") }
+    func currentRevision(_ id: ModelID) -> String? { pointer(records(id), "current") }
 
     /// SDK 4.1.0: the tokens of every build on the device (each model id's revisions and
     /// downloads), whose reference packs a fetch keeps.
@@ -390,15 +523,30 @@ struct ModelStore: Sendable {
     /// manifest declares none for it.)
     func anyCurrentRevision() -> String? {
         for name in ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted() {
-            if let revision = pointer(root.appendingPathComponent(name, isDirectory: true), "current") { return revision }
+            if let revision = pointer(records(of: root.appendingPathComponent(name, isDirectory: true)), "current") { return revision }
         }
         return nil
     }
-    func previousRevision(_ id: ModelID) -> String? { pointer(base(id), "previous") }
+    func previousRevision(_ id: ModelID) -> String? { pointer(records(id), "previous") }
 
     func pendingRevision(_ id: ModelID) -> String? {
-        guard let r = pointer(base(id), "pending"), FileManager.default.fileExists(atPath: base(id).appendingPathComponent(r).path) else { return nil }
+        guard let r = pointer(records(id), "pending"), FileManager.default.fileExists(atPath: base(id).appendingPathComponent(r).path) else { return nil }
         return r
+    }
+
+    /// SDK 4.1.1: the revision folder of `build` (a CDN revision) in the store when it is this
+    /// device's finished install of it, whatever key's record names it: a first install of it verifies these files and
+    /// asks its lease, and downloads nothing again.
+    func installedRevision(_ id: ModelID, build: String) -> String? {
+        let fm = FileManager.default
+        for name in ((try? fm.contentsOfDirectory(atPath: base(id).path)) ?? []).sorted() where Self.safeName(name) {
+            var isDir: ObjCBool = false
+            let dir = base(id).appendingPathComponent(name)
+            guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue,
+                  (sourceRevision(id, revision: name) ?? name) == build, case .own(.installed) = standing(of: dir) else { continue }
+            return name
+        }
+        return nil
     }
 
     /// The CDN revision a stored revision was downloaded from.
@@ -410,7 +558,10 @@ struct ModelStore: Sendable {
 
     /// Marks a staged, verified revision to become current at the next load.
     func markPending(_ id: ModelID, revision: String) throws(RecognizerError) {
-        do { try Data(revision.utf8).write(to: base(id).appendingPathComponent("pending"), options: StorageProtection.atomic) } catch {
+        do {
+            try StorageProtection.makeFolder(records(id))
+            try Data(revision.utf8).write(to: records(id).appendingPathComponent("pending"), options: StorageProtection.atomic)
+        } catch {
             throw .storageFailed("cannot mark \(revision) pending: \(error.localizedDescription)")
         }
     }
@@ -434,12 +585,17 @@ struct ModelStore: Sendable {
     /// the build in use serving. A pending folder whose files fail their verified hash or signature goes with no record
     /// (the next update downloads and installs it again); one that cannot be read now stays pending. Without a Client of
     /// this store (no Core to open it) it stays pending: it never becomes current untried.
+    /// SDK 4.1.1: only this key's own pending build (its record is the Client's store's), and only
+    /// while the config in force of this key names it: the pending build of another key, or one this key's config no
+    /// longer names (or no config in force), stays pending and the build in use opens.
     func activatePendingAfterTrial(_ id: ModelID) async {
-        guard let cloud = QuranLab.cloud, cloud.store.root.standardizedFileURL.path == root.standardizedFileURL.path else { return }
+        guard let cloud = QuranLab.cloud, cloud.store.root.standardizedFileURL.path == root.standardizedFileURL.path,
+              cloud.store.key == key else { return }
         // 44.4, Failed item 1: the sentinels a death left, before any other work of the update
         cloud.updater.sentinelsAtStart()
         guard let r = pendingRevision(id) else { return }
         let source = sourceRevision(id, revision: r) ?? r
+        guard cloud.targetRevision(id) == source else { return }
         if trialHeld(id, build: source) { return }
         // a trial another process of the app runs now is left to it
         if let mark = trialMark(id), mark.build == source, mark.running, mark.underWayElsewhere(now: Date()) { return }
@@ -578,10 +734,13 @@ struct ModelStore: Sendable {
     func dropPending(_ id: ModelID, build: String) -> Bool {
         Self.ownership.lock()
         defer { Self.ownership.unlock() }
-        let b = base(id)
+        let b = records(id)
         guard let r = pointer(b, "pending"), (sourceRevision(id, revision: r) ?? r) == build else { return false }
         try? FileManager.default.removeItem(at: b.appendingPathComponent("pending"))
-        if r != pointer(b, "current"), r != pointer(b, "previous") { try? FileManager.default.removeItem(at: b.appendingPathComponent(r)) }
+        // SDK 4.1.1 (50.2 item 4): a folder another key's record names stays
+        if r != pointer(b, "current"), r != pointer(b, "previous"), !namedByOthers(id, r) {
+            try? FileManager.default.removeItem(at: base(id).appendingPathComponent(r))
+        }
         return true
     }
 
@@ -619,8 +778,8 @@ struct ModelStore: Sendable {
 
     /// Goes back to the previous revision (after the new one failed where it is used). The failed one is removed.
     func rollback(_ id: ModelID) throws(RecognizerError) {
-        let b = base(id)
-        guard let prev = pointer(b, "previous"), FileManager.default.fileExists(atPath: b.appendingPathComponent(prev).path) else {
+        let b = records(id)
+        guard let prev = pointer(b, "previous"), FileManager.default.fileExists(atPath: base(id).appendingPathComponent(prev).path) else {
             throw .modelMissing("no previous revision of \(id) to go back to")
         }
         let failed = pointer(b, "current")
@@ -630,7 +789,7 @@ struct ModelStore: Sendable {
         } catch {
             throw .storageFailed("cannot roll back: \(error.localizedDescription)")
         }
-        if let failed, failed != prev { try? FileManager.default.removeItem(at: b.appendingPathComponent(failed)) }
+        if let failed, failed != prev, !namedByOthers(id, failed) { try? FileManager.default.removeItem(at: base(id).appendingPathComponent(failed)) }
         prune(id)
     }
 }

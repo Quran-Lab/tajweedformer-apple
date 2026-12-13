@@ -29,7 +29,7 @@ final class LeaseTimeCoreTests: XCTestCase {
         guard CoreOptional.leaseTime != nil else {
             throw XCTSkip("the linked Core (\(CoreHost.version)) has no qlc_lease_time: with it the SDK calls nothing")
         }
-        // the vectors are signed by the contract's test signer, which only the test release pins (the production 4.1.0-c4
+        // the vectors are signed by the contract's test signer, which only the test release pins (the production 4.1.1-c4
         // exports qlc_lease_time too, and refuses them: signature)
         guard CoreHost.version.hasPrefix("4.0.0-c1 ") else {
             throw XCTSkip("the linked Core is \(CoreHost.version): the vectors' signer is the test release's")
