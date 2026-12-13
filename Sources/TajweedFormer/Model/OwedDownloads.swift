@@ -34,6 +34,9 @@ struct OwedDownload: Codable, Sendable, Equatable {
     var manifest: String?
     /// SDK 4.0.5: which build of the kind, when it has more than one (`compact`: the Core ML build's compact one).
     var variant: String?
+    /// SDK 4.1.1: the key whose Client began it (`KeyBuilds.tag`); nil: a record of an SDK before
+    /// 4.1.1, or of a Client of no key, which is the key's that owns the stored state (`ConfigStore.stateOwner`).
+    var key: String?
 
     init(id: ModelID, build: String, version: String?, keyID: String?, context: String?, kind: String, by: String, activate: Bool) {
         model = id.name

@@ -1,5 +1,42 @@
 # Changelog
 
+## 4.1.1
+
+The engine keeps pace on a busy device, the SDK builds with Xcode 26.1, `reference.fetch()` during a long take says
+so, an app can keep the Neural Engine off, each developer key opens only its own builds, and the Core's zip holds
+only the framework. No change is needed in an app.
+
+- **The engine no longer stalls on a busy device.** The SDK ships the Quran Lab Core 4.1.1-c4, as Android 4.1.2
+  does. Up to 4.1.0 every step of a chunk waited for the slowest of the engine's threads to get a CPU core, and a chunk
+  has hundreds of steps, so on a busy device (another app at work, the system's own jobs) a chunk could take seconds
+  where it needs milliseconds. Now a step ends as soon as its work is done, and when threads keep coming late the
+  engine works with fewer of them until the device is calm again. The output is the same bit for bit.
+- **The SDK builds with Xcode 26.1.** Two expressions in the reference data's code were too much for the type checker
+  of Swift 6.2, so 4.1.0 did not compile with Xcode 26.1.1 ("unable to type-check this expression in reasonable
+  time"). Each is now built in short steps, and type-checks at once; the records are the same, byte for byte.
+- **`reference.fetch()` during a long take says so.** With the build's own reference table (a config that names no
+  reference pack), `fetch()` while a take kept running on the model for more than 10 seconds failed with
+  `download_failed`, as if the network had failed, and an app that records without a pause got it on every try. It
+  is now `session_open`: the table is installed between takes, what was downloaded is kept, and a `fetch()` after the
+  take installs it at once. With the reference pack the current config names, `fetch()` never waits for a take.
+- **An app can turn the Neural Engine off.** With `TajweedClientOptions(accelerator: false)` the SDK never downloads,
+  compiles or tests the Neural Engine's build, never loads one prepared earlier, and runs every take on the CPU
+  engine; `model.backend`, `prepareAccelerator()` and `diagnose()` read `cpu`. It is for apps whose takes all run on
+  the CPU engine: `backend: .cpu` alone keeps a Session's takes there but still prepares the build in the background
+  for a later `.auto` Session, as since 4.0.5. The default is unchanged: CPU first, then the accelerator.
+- **Each developer key opens only its own builds.** An app whose debug build uses its development key and whose
+  release build uses its production key shares one storage folder on a device. Up to 4.1.0 the SDK kept one stored
+  config and one model in use per storage folder, so the release build could open a build that only the development
+  key's config named (a beta build on a stable key). Now the stored config, a remembered refusal and the model in use
+  are kept per key: a Client uses only its own key's config, never sends a token another key stored, and opens, tries
+  and updates only its own key's model. The model files stay shared, so a build both keys use is downloaded once, and
+  neither key's model is removed while the other key still uses it. A store written by 4.1.0 or before belongs to the
+  key its stored token names, and that key keeps its model with no download. An install certificate issued for the
+  other key is not used: the SDK attests for its own key before its first lease.
+- **The Core's zip holds only the framework.** `QuranLabCore.xcframework.zip` no longer carries a `__MACOSX` folder of
+  macOS file metadata beside the xcframework, as 4.0.0 to 4.1.0 did. Apps with the SDK pass App Store Connect
+  validation, as they have since 4.0.2.
+
 ## 4.1.0
 
 An update never stops a model that works, and the whole reference data. No change is needed in an app; the reference

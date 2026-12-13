@@ -5,7 +5,7 @@ import XCTest
 @testable import TajweedFormer
 
 /// The production pins (integration): a build linked against the release's xcframework
-/// (`scripts/build_core_xcframework.py --from-release`) is Core 4.1.0-c4, its slice's binary is the pinned one, every
+/// (`scripts/build_core_xcframework.py --from-release`) is Core 4.1.1-c4, its slice's binary is the pinned one, every
 /// function of qlcore.h is there, and the Core pins Quran Lab's manifest signing key: the production V4 manifest stops
 /// at "no lease", a test-signed one is refused. Skips with the test release linked (the unit tests' Core).
 final class CoreReleasePinTests: XCTestCase {

@@ -396,7 +396,8 @@ public final class TajweedModel: Sendable {
     /// backoff), or `timeout` seconds passed; after a timeout the preparation goes on in the background. Throws
     /// `session_open` while a Session is open. Never needed for correctness: the CPU engine serves every take.
     /// SDK 4.0.5: an engine of `backend: .cpu` also starts the default build's preparation in the background, and
-    /// keeps running its own takes on the CPU engine.
+    /// keeps running its own takes on the CPU engine. SDK 4.1.1: with `TajweedClientOptions.accelerator` false it
+    /// prepares nothing and returns `cpu` at once.
     public func prepareAccelerator(context: String? = nil, again: Bool = false, timeout: Double = 300) async throws(TajweedError) -> TajweedBackend {
         guard state.withLock({ $0.open }) == nil else { throw TajweedError(.sessionOpen) }
         var f = folder
@@ -574,7 +575,9 @@ public struct TajweedReference: Sendable {
 
     /// Downloads and verifies the reference data, once. Later calls return at once. SDK 4.1.0: the public reference
     /// pack the config names (about 1 MB), kept on the device for every model and build and kept when models are
-    /// removed; with no pack named, the build's own table as before.
+    /// removed; with no pack named, the build's own table as before. SDK 4.1.1: the build's own table is installed
+    /// between takes, so with a take running on the model for more than 10 s the call throws `session_open` (to 4.1.0
+    /// `download_failed`); what it downloaded is kept, and a call after the take installs it at once.
     public func fetch() async throws(TajweedError) { try await table.fetch() }
 
     /// The unit ids of an ayah and the index of the first unit of each word. Throws `reference_missing` before

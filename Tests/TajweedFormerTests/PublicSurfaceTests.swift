@@ -226,8 +226,9 @@ final class PublicSurfaceTests: XCTestCase {
         // the options as a value: no such field
         let fields = Mirror(reflecting: TajweedClientOptions()).children.compactMap { $0.label }
         XCTAssertEqual(fields.flatMap { Self.removedIdentifiers($0) }, [], "TajweedClientOptions: \(fields)")
-        // 4.0.1: the app's build number, sent on the config request
-        XCTAssertEqual(Set(fields), ["appId", "appVersion", "appBuild", "storage"])
+        // 4.0.1: the app's build number, sent on the config request; 4.1.1: the app's switch for
+        // the Neural Engine (`accelerator`)
+        XCTAssertEqual(Set(fields), ["appId", "appVersion", "appBuild", "storage", "accelerator"])
     }
 
     // MARK: the error catalogue

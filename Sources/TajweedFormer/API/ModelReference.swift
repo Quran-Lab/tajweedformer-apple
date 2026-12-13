@@ -160,6 +160,16 @@ final class ModelReference: ReferenceTable, @unchecked Sendable {
         guard let download else { throw Self.missing("download", "there is no Client to fetch it through") }
         do {
             try await download(folder, file)
+        } catch RecognizerError.sessionActive {
+            // SDK 4.1.1: a take on this model outlasted the call's wait for it (`ModelUpdater.appTakeWait`, contract 44.7
+            // item 3): the table is a file the open model reads, so it is installed between takes. Downloaded, it stays
+            // for the next fetch(), which installs it at once when no take runs. Not a download's failure: to 4.1.0 this
+            // was `download_failed` (download, other) saying to wait for the network, and an app recording without a
+            // pause got it on every try (4.0.x waited 30 s, 4.1.0 10 s).
+            throw TajweedError(.sessionOpen, ["detail": "a take is running on this model; its reference table is installed between takes: call fetch() again when the take has ended"],
+                               cause: ErrorCause(stage: "session", reason: "other"))
+        } catch RecognizerError.cancelled {
+            throw TajweedError(.cancelled)
         } catch let e as RecognizerError {
             // SDK 4.0.2: the download's or the lease's own failure, by contract 24.4 (`needs_connection` when no
             // request got an answer, else `download_failed`), with its cause; 4.0.1 said reference_missing with none

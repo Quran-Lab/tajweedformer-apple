@@ -20,18 +20,28 @@ public struct TajweedClientOptions: Sendable {
     /// `Application Support/<bundle id>/QuranLab`). The folder is the SDK's to fill: a model found there that this
     /// Client did not download itself on this device is not opened; it is deleted and downloaded.
     public var storage: URL?
+    /// SDK 4.1.1: whether the SDK may prepare the Neural Engine's build on this device: true, the default, is CPU first,
+    /// then the accelerator (docs/platform-client.md). False: the SDK never downloads, compiles or tests a Neural Engine
+    /// build, never loads one prepared earlier, and every take runs on the CPU engine whatever a Session's `backend`
+    /// says; `model.backend`, `prepareAccelerator()` and `diagnose()` read `cpu`. For an app whose takes all run on the
+    /// CPU engine (its own checks measured on the CPU engine's outputs): `backend: .cpu` alone keeps the takes on the
+    /// CPU engine but still prepares the default build in the background, for a later `.auto` Session (4.0.5).
+    public var accelerator: Bool
 
-    public init(appId: String? = nil, appVersion: String? = nil, appBuild: String? = nil, storage: URL? = nil) {
+    public init(appId: String? = nil, appVersion: String? = nil, appBuild: String? = nil, storage: URL? = nil,
+                accelerator: Bool = true) {
         self.appId = appId
         self.appVersion = appVersion
         self.appBuild = appBuild
         self.storage = storage
+        self.accelerator = accelerator
     }
 
     /// The same choices as the SDK's internal configuration.
     var configuration: QuranLab.Options {
         var o = QuranLab.Options()
         o.storageDirectory = storage
+        o.neuralEngine = accelerator
         if appId != nil || appVersion != nil || appBuild != nil {
             var app = AppIdentity.main
             if let appId { app.bundleID = appId }
@@ -449,7 +459,8 @@ public final class TajweedClient: Sendable {
     /// the CPU engine or in another context a promoted default build read as `cpu`. Without an open Model it said
     /// `cpu` whatever was promoted.
     static func storedBackend(_ folder: ModelFolder, context: String) -> TajweedBackend {
-        guard DownloadProfile.osRunsCoreML, TajweedRecognizer.mayUseAccelerator(requested: .automatic, context: context) else { return .cpu }
+        guard DownloadProfile.osRunsCoreML, TajweedRecognizer.acceleratorOn,
+              TajweedRecognizer.mayUseAccelerator(requested: .automatic, context: context) else { return .cpu }
         let compact = TajweedRecognizer.unnamedBuildIsCompact(model: folder, context: context)
         let build = compact ? "coreml-compact" : "coreml"
         let store = PromotionStore(dir: QuranLab.configuration.storageDirectory.appendingPathComponent("accelerator"))

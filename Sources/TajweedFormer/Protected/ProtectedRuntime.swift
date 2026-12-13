@@ -1472,13 +1472,14 @@ final class ProtectedRuntime: @unchecked Sendable {
 
     /// The install's certificate for its current key; a new key and a new certificate when it has none, when it is
     /// over, or when `renew` (the server answered `install_cert_invalid`). A new key the server refuses is deleted
-    /// and the old one kept.
+    /// and the old one kept. SDK 4.1.1: a certificate issued for another developer key of this
+    /// storage folder is not this Client's: it attests before its first lease, not after the server's refusal.
     func certificate(renew: Bool = false) async throws(RecognizerError) -> InstallCertificate {
         guard let server else { throw .offline("no developer key configured") }
         let now = clocks.wallMs() / 1000
         if !renew, let key = keys.current(), let stored = certFile.read().takingUnreadableAsMissing, stored.generation == keys.generation,
            let c = InstallCertificate.parse(stored.certificate, trustedKeys: server.trustedKeys), c.isFor(installHash: key.installHash),
-           c.expiresAt > now + 60 {
+           c.expiresAt > now + 60, KeyBuilds.isOwnCertificate(c.key, key: server.key) {
             // SDK 4.0.5 (24.14 item 5): an unattested certificate of another app release attests again, its App Attest
             // retry hold cleared first; (ATTEST_40.md 40.2 items 1 and 8) so does one whose attestation is owed and due.
             // Either waits while the lease the Core holds can still open the model (a new install key would leave it

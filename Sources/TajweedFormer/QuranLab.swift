@@ -34,7 +34,8 @@ enum QuranLab {
         var sharingLocale: Locale?
         /// Download the CoreML package (iOS 18 / macOS 15) as well as the CPU set. Off: CPU only, a smaller download.
         /// Which CoreML build is not an option here: a device gets the fp16 one, and the compact one for a Session
-        /// whose `backend` names `coreml-compact`.
+        /// whose `backend` names `coreml-compact`. SDK 4.1.1: the app's `TajweedClientOptions.accelerator`; off, no
+        /// engine prepares or loads a build either (`TajweedRecognizer.acceleratorOn`).
         var neuralEngine: Bool
 
         init(modelSource: [ModelSource] = [.cache, .cdn],

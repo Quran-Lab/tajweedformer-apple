@@ -328,12 +328,22 @@ final class ConfigStore: Sendable {
         var etag: String?
         /// The pin the body was asked with (a body asked with another pin is not confirmed by its ETag).
         var pin: String?
+        /// SDK 4.1.1: the developer key the body was asked under (`KeyBuilds.tag`). Nil: written by an
+        /// SDK before 4.1.1, and the key that owns it is the stored token's, else the Client's own (`stateOwner`).
+        var key: String? = nil
     }
 
     private let file: JSONFile<Saved>
     private let bucketFile: URL
     private let verifier: ConfigVerifier
     private let state = Locked<RemoteConfig?>(nil)
+    /// SDK 4.1.1: the key this store's Client asks under (`KeyBuilds.tag`); nil: a store of no key,
+    /// which reads whatever is stored, as before 4.1.1.
+    let key: String?
+    /// The key that owns the state the Client found in its storage folder when it was made: the stored config's key, else
+    /// (written before 4.1.1) the key the stored token named then, else the Client's own (`KeyBuilds.owner`). The
+    /// current-build records and the remembered refusal an earlier SDK wrote with no key are that key's.
+    let stateOwner: String?
     /// The model version the config request pins (`model_version`), when the app pinned one.
     private let pinned = Locked<String?>(nil)
 
@@ -371,17 +381,45 @@ final class ConfigStore: Sendable {
         return out
     }
 
-    init(storage: URL, trustedKeys: [Data], app: AppIdentity? = nil) {
+    /// `key`: the key the Client asks under (`KeyBuilds.tag`), nil for a store of no key; `tokenKey`: the key the stored
+    /// app token names, read before the Client asks a token of its own.
+    init(storage: URL, trustedKeys: [Data], app: AppIdentity? = nil, key: String? = nil, tokenKey: String? = nil) {
         appParameters = Self.appParameters(app)
         file = JSONFile(url: storage.appendingPathComponent("cloud/config.json"))
         bucketFile = storage.appendingPathComponent("cloud/rollout-bucket")
         verifier = ConfigVerifier(trustedKeys: trustedKeys)
+        self.key = key
         // unreadable is taken as not there here, because the config is fetched again; until it is, none is in
         // force, and without one sharing is not offered and nothing is uploaded
-        if let s = file.read().takingUnreadableAsMissing, let c = try? verifier.verify(body: s.body, signature: s.signature, keyID: s.keyID) {
+        var saved = file.read().takingUnreadableAsMissing
+        let owner = KeyBuilds.owner(keyID: key, storedKey: saved?.key, tokenKey: tokenKey)
+        stateOwner = owner
+        // SDK 4.1.1: a config an earlier SDK stored with no key is written again with the key that owns
+        // it, so its owner stays as found now (the stored token changes once this Client asks its own)
+        if key != nil, var s = saved, s.key == nil {
+            s.key = owner
+            file.write(s)
+            saved = s
+        }
+        // another key's stored config is never this Client's config in force, not even offline
+        if let s = saved, owns(s), let c = try? verifier.verify(body: s.body, signature: s.signature, keyID: s.keyID) {
             state.withLock { $0 = c }
             SDKLatest.note(body: s.body)
         }
+    }
+
+    /// SDK 4.1.1: whether a stored config is this Client's: asked under its key (one stored with no
+    /// key: owned by `stateOwner`). A store of no key owns whatever is stored.
+    private func owns(_ s: Saved) -> Bool {
+        guard let key else { return true }
+        return (s.key ?? stateOwner) == key
+    }
+
+    /// The stored config when it is this Client's (`owns`); another key's is never read, for an If-None-Match or anything.
+    private func ownSaved() -> Saved? {
+        // unreadable is taken as not there here, as at each caller before 4.1.1
+        guard let s = file.read().takingUnreadableAsMissing, owns(s) else { return nil }
+        return s
     }
 
     /// The current verified config, nil when there is none or it expired.
@@ -397,7 +435,7 @@ final class ConfigStore: Sendable {
     var status: String {
         if current != nil { return "fresh" }
         // unreadable is taken as not there here: this is a word for the diagnosis
-        return file.read().takingUnreadableAsMissing != nil ? "stale" : "none"
+        return ownSaved() != nil ? "stale" : "none"
     }
 
     /// Whether Quran Lab answered this install's key: a config was fetched or confirmed in this process, or a verified
@@ -407,7 +445,7 @@ final class ConfigStore: Sendable {
     /// The version of the newest SDK release the config in force names (`sdk_latest`), when it names one.
     var latest: String? {
         // unreadable is taken as not there here: the note of a newer SDK is a line for the developer
-        guard current != nil, let n = file.read().takingUnreadableAsMissing.flatMap({ SDKLatest.parse($0.body) }),
+        guard current != nil, let n = ownSaved().flatMap({ SDKLatest.parse($0.body) }),
               ModelVersion.isVersion(n.version) else { return nil }
         return n.version
     }
@@ -416,7 +454,7 @@ final class ConfigStore: Sendable {
     /// SHA-256 of its signed body when it came without one; nil when none is in force.
     var identity: String? {
         // unreadable is taken as not there here: a P stored with it is then not read back, and P starts at the first host
-        guard current != nil, let s = file.read().takingUnreadableAsMissing else { return nil }
+        guard current != nil, let s = ownSaved() else { return nil }
         if let e = s.etag, !e.isEmpty { return e }
         return SHA256.hash(data: s.body).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
@@ -446,8 +484,9 @@ final class ConfigStore: Sendable {
         if !appParameters.isEmpty { c.percentEncodedQueryItems = (c.percentEncodedQueryItems ?? []) + appParameters }
         var r = URLRequest(url: c.url!)
         r.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
-        // unreadable is taken as not there here, because the config is then asked for in full
-        let saved = file.read().takingUnreadableAsMissing
+        // unreadable is taken as not there here, because the config is then asked for in full; SDK 4.1.1 (50.2 item 2): so is
+        // another key's stored config, whose ETag is never sent
+        let saved = ownSaved()
         let stored = current
         let conditional: Bool
         if let etag = saved?.etag, saved?.pin == pin, let stored, stored.expiresAt.timeIntervalSince(now) > 3600 {
@@ -476,7 +515,7 @@ final class ConfigStore: Sendable {
         let sig = resp.header("x-qlab-signature"), kid = resp.header("x-qlab-key-id")
         let cfg = try verifier.verify(body: resp.body, signature: sig, keyID: kid, now: now)
         SDKLatest.note(body: resp.body)
-        file.write(Saved(body: resp.body, signature: sig ?? "", keyID: kid, etag: resp.header("etag"), pin: pin))
+        file.write(Saved(body: resp.body, signature: sig ?? "", keyID: kid, etag: resp.header("etag"), pin: pin, key: key))
         state.withLock { $0 = cfg }
         lastFetch.withLock { $0 = now }
         return cfg

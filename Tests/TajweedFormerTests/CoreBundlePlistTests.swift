@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import TajweedFormer
@@ -41,5 +42,57 @@ final class CoreBundlePlistTests: XCTestCase {
             XCTAssertEqual(d["CFBundleSupportedPlatforms"] as? [String], [platform], slice)
             XCTAssertNotNil(d[minKey] as? String, "\(slice): \(minKey)")
         }
+    }
+
+    /// SDK 4.1.1: the Core's zip as a release publishes it (`build_core_xcframework.py --zip`) holds the xcframework's
+    /// own files and nothing beside them. Up to 4.1.0 it was made with `ditto -c -k --sequesterRsrc`, which added a
+    /// `__MACOSX` folder of AppleDouble files (`._<name>`). Runs where the package root holds the zip next to the
+    /// release Core.
+    func testTheCoreZipHoldsOnlyTheFrameworksFiles() throws {
+        guard CoreHost.version.hasPrefix(CoreRelease.release + " ") else {
+            throw XCTSkip("the linked Core is \(CoreHost.version), not the release \(CoreRelease.release)")
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let zip = root.appendingPathComponent("QuranLabCore.xcframework.zip")
+        guard FileManager.default.fileExists(atPath: zip.path) else {
+            throw XCTSkip("no QuranLabCore.xcframework.zip at the package root (build_core_xcframework.py --zip)")
+        }
+        let bytes = try Data(contentsOf: zip)
+        let names = try XCTUnwrap(Self.zipEntryNames(bytes), "the zip's central directory does not read")
+        XCTAssertFalse(names.isEmpty)
+        for n in names {
+            XCTAssertTrue(n.hasPrefix("QuranLabCore.xcframework/"), n)
+            let parts = n.split(separator: "/")
+            XCTAssertFalse(parts.contains { $0 == "__MACOSX" || $0 == ".DS_Store" || $0.hasPrefix("._") }, n)
+        }
+        for slice in ["ios-arm64", "ios-arm64-simulator", "macos-arm64"] {
+            XCTAssertTrue(names.contains("QuranLabCore.xcframework/\(slice)/QuranLabCore.framework/QuranLabCore"), slice)
+        }
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(digest, CoreRelease.xcframeworkZip, "the zip is not the one CoreRelease names")
+    }
+
+    /// The names in a zip's central directory, or nil when it does not read (no end record, an entry out of bounds).
+    static func zipEntryNames(_ d: Data) -> [String]? {
+        let b = [UInt8](d)
+        func u16(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 }
+        func u32(_ i: Int) -> Int { u16(i) | u16(i + 2) << 16 }
+        guard b.count >= 22 else { return nil }
+        // the end of central directory record: the last one, its comment at most 65535 bytes
+        var end = b.count - 22
+        while end >= max(0, b.count - 22 - 65535), u32(end) != 0x0605_4b50 { end -= 1 }
+        guard end >= 0, u32(end) == 0x0605_4b50 else { return nil }
+        let count = u16(end + 10)
+        var at = u32(end + 16)
+        var names: [String] = []
+        for _ in 0..<count {
+            guard at + 46 <= b.count, u32(at) == 0x0201_4b50 else { return nil }
+            let (n, extra, comment) = (u16(at + 28), u16(at + 30), u16(at + 32))
+            guard at + 46 + n <= b.count, let name = String(bytes: b[(at + 46)..<(at + 46 + n)], encoding: .utf8) else { return nil }
+            names.append(name)
+            at += 46 + n + extra + comment
+        }
+        return names
     }
 }
