@@ -361,6 +361,14 @@ actor ModelUpdater {
         if current != nil, !isCurrent, activate, store.trialHeld(id, build: cdnRevision) {
             return .deferred("\(cdnRevision) waits for its next trial open")
         }
+        // SDK 4.1.1: a first install of a build whose files are on the device already (another key's
+        // build in use: the folders are shared) verifies them and asks its lease, as any first install, and downloads
+        // nothing again
+        if current == nil, let shared = store.installedRevision(id, build: cdnRevision),
+           let m = try? ModelFolder.open(directory: store.base(id).appendingPathComponent(shared), verifier: store.verifier, expecting: id),
+           m.isUsable(context: resolve(context, m.manifest)) {
+            return await installStored(m, id: id, revision: shared, keyID: keyID)
+        }
         // SDK 4.0.2 (section 33): a first install, an update and another context's files alike go on whatever network
         // the device has. To 4.0.1 everything but a first install waited for an unmetered network here, so another
         // context's files (`isCurrent` below) on mobile data were `deferred`, and a Session on it got `model_missing`
@@ -387,6 +395,8 @@ actor ModelUpdater {
         // ready, a removal of the models and a stop
         var owed = OwedDownload(id: id, build: cdnRevision, version: version, keyID: keyID, context: context,
                                 kind: isCurrent ? "context" : current == nil ? "first_install" : "update", by: by, activate: activate)
+        // SDK 4.1.1: whose install it is: only that key's Client goes on with it
+        owed.key = store.key
         // what an earlier call or process kept of this download: the folder a lease answer named and the manifest stay
         // in the record until this run has its own
         if let earlier = OwedDownloads.stored(owed, root: store.root) {
@@ -670,6 +680,25 @@ actor ModelUpdater {
             if case .offline = error { return .deferred("offline: \(error)") }
             if case .insufficientStorage = error { return .deferred(error.description) }
             self.report(error, cdnRevision)
+            return .failed(error)
+        }
+    }
+
+    /// SDK 4.1.1: this key's first install of a build whose files another key's record already
+    /// keeps on the device: the folder verified (`ModelFolder.open`), the build's key id the config's, the lease asked as
+    /// at any first install, then the build becomes this key's build in use. Nothing is downloaded.
+    private func installStored(_ m: ModelFolder, id: ModelID, revision: String, keyID: String?) async -> Outcome {
+        do throws(RecognizerError) {
+            try m.manifest.checkKeyID(keyID)
+            guard let runtime = protected() else { throw RecognizerError.modelIncompatible("no Core runtime for this Client") }
+            _ = try await runtime.ensureLease(m.manifest)
+            if let stop = stopped() { return .failed(stop.error) }
+            try store.activate(id, revision: revision)
+            return .installed(m, InstallReport())
+        } catch {
+            if let stop = stopped() { return .failed(stop.error) }
+            lastFailure.withLock { $0 = RunFailure(error: error, cause: ErrorCause.lease(error, runtime: protected())) }
+            if case .offline = error { return .deferred("offline: \(error)") }
             return .failed(error)
         }
     }

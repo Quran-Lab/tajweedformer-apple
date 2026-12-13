@@ -61,6 +61,37 @@ final class AcceleratorChoiceTests: XCTestCase {
         // nothing holds it now: a new engine gets a controller that has not loaded the build in this process
         XCTAssertNotEqual(AcceleratorController.shared(other).state, .ready)
     }
+
+    /// SDK 4.1.1 (the public repository's issue 3): an app whose takes all run on the CPU engine turns the Neural Engine
+    /// off for its Client. `TajweedClientOptions.accelerator` false is the configuration's `neuralEngine` false: the
+    /// install's profile downloads no CoreML file (`updater.coreML`), no engine sets up a promotion
+    /// (`TajweedRecognizer.acceleratorOn`, read by `setUpAccelerator`), and the stored state `diagnose()` reads is `cpu`.
+    /// The default stays on, and `backend: .cpu` alone still prepares the default build for a later `.auto` Session.
+    func testTheAppTurnsTheAcceleratorOff() throws {
+        XCTAssertTrue(TajweedClientOptions().accelerator)
+        XCTAssertTrue(TajweedClientOptions().configuration.neuralEngine)
+        XCTAssertFalse(TajweedClientOptions(accelerator: false).configuration.neuralEngine)
+        XCTAssertTrue(TajweedRecognizer.setsUpPromotion(requested: .exact, context: "c16_l64"), "4.0.5's .cpu engine, as before")
+
+        let before = QuranLab.configuration
+        let cloudBefore = QuranLab.cloud
+        defer { QuranLab.configure(key: before.key, options: before.options, cloud: cloudBefore) }
+        var off = CloudFixtures.options()
+        off.neuralEngine = TajweedClientOptions(accelerator: false).configuration.neuralEngine
+        let cloud = QuranLabCloud(key: nil, options: off, storage: CloudFixtures.storage(), attester: FakeAttester(isSupported: false),
+                                  attestKeys: MemoryAttestKeyStore(), installKeys: CloudFixtures.installKeys)
+        XCTAssertFalse(cloud.updater.coreML, "no CoreML file in the install's profile")
+        QuranLab.configure(key: nil, options: off, cloud: nil)
+        XCTAssertFalse(TajweedRecognizer.acceleratorOn)
+        let m = OneRequestPerFileTests.manifest()
+        let folder = ModelFolder(id: ModelID("v4.0", repository: "Quran-Lab/test"), directory: CloudFixtures.storage(), manifest: m,
+                                 vocabulary: Vocabulary(symbols: (0..<38).map { "t\($0)" }, blank: 0), verifiedFiles: [],
+                                 coreMLProblem: nil)
+        XCTAssertEqual(TajweedClient.storedBackend(folder, context: m.defaultContext), .cpu)
+        QuranLab.configure(key: nil, options: CloudFixtures.options(), cloud: nil)
+        XCTAssertTrue(TajweedRecognizer.acceleratorOn)
+        withExtendedLifetime(cloud) {}
+    }
 }
 
 /// SDK 4.0.5: the Client opens the API's connection while it starts: one `GET /v1/health` to the api role's

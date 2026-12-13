@@ -1,20 +1,26 @@
 import Foundation
 
-/// The Core release this SDK is pinned to: Core 4.1.0-c4 (quranlab-core c8377a2, release-4.1.0; contract release-4.1.0
-/// bee56c8, 1.23.6), as Android's and C's `CORE_RELEASE`. The binaries are not in this repository:
+/// The Core release this SDK is pinned to: Core 4.1.1-c4 (quranlab-core f5f0ee6, release-4.1.1-c4: 4.1.0-c4 with the
+/// engine's thread pool fix, a step of a chunk no longer waits for the slowest thread to get a core; contract
+/// release-4.1.0 bee56c8, 1.23.6), as Android's `CORE_RELEASE` since 4.1.2. The binaries are not in this repository:
 /// `scripts/build_core_xcframework.py --from-release <the release's folder>` wraps the release's shipped dylibs into
 /// QuranLabCore.xcframework (the install name becomes the framework's, the integrity regions stay as they are), and
 /// `CoreReleasePinTests` checks a build linked against it (the production pins). The unit tests link the test release
 /// 4.0.0-c1 built from the same source instead (`--test-release`, the contract's test root).
 /// SDK 4.1.0: from 4.0.0-c3. c4 exports spec fix 17's `qlc_lease_time` and `qlc_clock_ask`, so
 /// the signed time of every lease answer reaches the Core before its accept.
+/// SDK 4.1.1: from 4.1.0-c4 (the same functions; qlcore.h and the integrity regions' reader are unchanged).
 enum CoreRelease {
-    static let release = "4.1.0-c4"
-    static let core = "quranlab-core c8377a2"
-    /// The SwiftPM checksum (SHA-256) of QuranLabCore.xcframework.zip as `--from-release` and `ditto -c -k
-    /// --sequesterRsrc --keepParent` made it, the release tools' `--core-checksum`.
-    /// 4.0.2 to 4.0.5 shipped c3's, c0ff71dbd6c2c99308507da1827c02d0735e9d7b21faa7610cd35abab80a0706.
-    static let xcframeworkZip = "01fd71c16737fe38da3714c487539af07cb784f885014d2c5eee2106e5f067e3"
+    static let release = "4.1.1-c4"
+    static let core = "quranlab-core f5f0ee6"
+    /// The SwiftPM checksum (SHA-256) of QuranLabCore.xcframework.zip as `build_core_xcframework.py --zip` makes it from
+    /// the `--from-release` xcframework, the release tools' `--core-checksum`. SDK 4.1.1: the zip holds only the
+    /// xcframework's files and is the same bytes every time it is made from them (`--repack <it> --zip` gives it too).
+    /// 4.1.0 shipped 4.1.0-c4 zipped with `ditto -c -k --sequesterRsrc --keepParent`, with a __MACOSX folder beside it,
+    /// 01fd71c16737fe38da3714c487539af07cb784f885014d2c5eee2106e5f067e3 (zipped by --zip it is
+    /// bfe83f644eb01d8328c55383844e4b0b3c71d83ec373847f55c51547497c3f0a); 4.0.2 to 4.0.5 shipped c3's,
+    /// c0ff71dbd6c2c99308507da1827c02d0735e9d7b21faa7610cd35abab80a0706.
+    static let xcframeworkZip = "0cf2e2dc9aad7002e3e0565ea3fa81ecbd3b8881990f1a3f9c3f34a62f63dce0"
     /// The build number in the Core framework's `CFBundleVersion` (`--repack`'s `bundle_version`: the n of "-cn").
     static let bundleVersion = "4"
 
@@ -28,19 +34,19 @@ enum CoreRelease {
         let framework: String
     }
 
-    /// The xcframework's slices (the Core's macos-x86_64, digest a8ce4e12f9f452b346c661eb214fad715002ebf588c6a0435cfcf6d7ca6d810b,
-    /// shipped 7409dae1b2ae974bf98ebd8172126a2d4a211df140f6bc348648e772ac1982cb, is not in it: the SDK is for Apple
+    /// The xcframework's slices (the Core's macos-x86_64, digest ed1af4d84e82d81c2295bcb47775e0bcb954120ae3f78e836f75f953397f6fcb,
+    /// shipped c30fc1ac19b70f160d83dfa62b3a859f3d836ce07668055c86012bf74f8d09e1, is not in it: the SDK is for Apple
     /// silicon Macs).
     static let slices: [String: Slice] = [
-        "ios-arm64": Slice(digest: "ab7109b7d6a5d7f83c8e8bb638216d767e9743ca843ffe308b608432a62c4613",
-                           shipped: "edb546e80a1b31e232283b8eec5a7733e4238932ed75d674b741580036412aae",
-                           framework: "74238614ecc25331bf2401ab50a0b1b64e4d292806fe3e901e3a0d3de6d117a0"),
-        "ios-arm64-simulator": Slice(digest: "f5bc8336aa21f3eb91c603e8e9263fd44e0d10a1961384fb86e9d4ea2d48d444",
-                                     shipped: "c5e001108b283f7cb0f7d9e2bb4c681782f4ea805fb4cff3f809aec609bbaf82",
-                                     framework: "4e76002219ec5402592edebc8d1d26d0d09b52dec72dddcc68f83235b9d22571"),
-        "macos-arm64": Slice(digest: "977d3c766fd76ec1b563630a333cd9b995c55bf19ac55a569d9f61d614b67031",
-                             shipped: "926f0dc8ccc47db986211dd3a0b5bb397beffc14a87d203c6b40103fb356f05b",
-                             framework: "4ff65c7d3582112933581a2390e20ee8e96fac9105f311b0929bc06cb7d2a5df"),
+        "ios-arm64": Slice(digest: "bf0acbff60d84003caa0b84407ccc70af5a96dc3539715a0a597402bc63110a9",
+                           shipped: "a4ded1c17a1e20209a7da3f69e762e8cfd99604b6bccc194d0493ecbe0037a85",
+                           framework: "e3f7aa1a3626260b1b89707fbd58d6118b9ad1ae8c6d600868123fbbd9debcc9"),
+        "ios-arm64-simulator": Slice(digest: "97ceec6a58693d1ff3a31b1afbe668e65aab9714192c5c160a92a3b273a6fa42",
+                                     shipped: "38bbbe76e389ec851e7b7281bc2b9cb53087f4c81d5d60965438c5774c3a484b",
+                                     framework: "31fa98f0ae01a2fa96dc412629a960b510d81609451be4ccb330f0b8914228bc"),
+        "macos-arm64": Slice(digest: "24b723578de11c42b0789e990db23930cbe41a9b05dc2fc6a09a59d407b7b510",
+                             shipped: "7e61c525c0f22a7cf033c89b11ce9a3eb085d28d64d2937c65829ac09bd4ea98",
+                             framework: "ec898894caf96cab8eb664e74eff34e2cb95d86b3ac3f20ff48adafe4320e01e"),
     ]
 
     /// Every function of qlcore.h the SDK knows (65), each exported by the pinned c4: c3's 63 (the grace's
@@ -63,7 +69,7 @@ enum CoreRelease {
     ]
 
     /// The exports of spec fix 17 (`QLC_CLOCK_ANCHOR`): the lease answer's signed time and
-    /// the clock record for a route other than the lease's. In the pinned 4.1.0-c4 (not in 4.0.0-c3). The SDK finds
+    /// the clock record for a route other than the lease's. In the pinned 4.1.1-c4, as in 4.1.0-c4 (not in 4.0.0-c3). The SDK finds
     /// `qlc_lease_time` by name at run time (`CoreOptional.leaseTime`) and calls nothing with a Core without them.
     static let clockAnchorFunctions = ["qlc_clock_ask", "qlc_lease_time"]
 }

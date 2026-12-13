@@ -15,7 +15,7 @@ let package = Package(
         // The Core (quranlab-core), a dynamic framework per slice (ios-arm64, ios-arm64-simulator, macos-arm64) that
         // exports only the functions of qlcore.h. Published with each release;
         // SwiftPM checks it against the checksum below.
-        .binaryTarget(name: "QuranLabCore", url: "https://cdn.quranlab.ai/sdk/apple/4.1.0/QuranLabCore.xcframework.zip", checksum: "01fd71c16737fe38da3714c487539af07cb784f885014d2c5eee2106e5f067e3"),
+        .binaryTarget(name: "QuranLabCore", url: "https://cdn.quranlab.ai/sdk/apple/4.1.1/QuranLabCore.xcframework.zip", checksum: "0cf2e2dc9aad7002e3e0565ea3fa81ecbd3b8881990f1a3f9c3f34a62f63dce0"),
         // libopus 1.6.1 for sharing, compiled from its source like any other target (scripts/opus/vendor_opus.sh).
         .target(
             name: "COpus",

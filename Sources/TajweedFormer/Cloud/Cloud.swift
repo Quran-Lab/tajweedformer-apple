@@ -7,6 +7,11 @@ import Foundation
 final class QuranLabCloud: Sendable {
     let options: CloudOptions
     let key: String?
+    /// SDK 4.1.1: the key this Client's stored state is kept with (`KeyBuilds.tag`); nil without a key.
+    let keyTag: String?
+    /// The key that owned the stored state when this Client was made (`ConfigStore.stateOwner`): what an SDK before 4.1.1
+    /// wrote with no key (an owed download's record among it) is that key's.
+    let stateOwner: String?
     let app: AppIdentity
     let storage: URL
     let updates: UpdatePolicy
@@ -160,9 +165,16 @@ final class QuranLabCloud: Sendable {
         lastSeal = Locked(clock())
         let app = cloud.app ?? .main
         self.app = app
+        // SDK 4.1.1: the token, the stored config, the remembered refusal and the current-build records are
+        // this key's. Whose the state found here is (50.2 item 2) is read before anything of this Client writes: the
+        // stored config's key, else the key of the token stored then, else this key
+        let keyTag = key.map { KeyBuilds.tag($0) }
+        self.keyTag = keyTag
         // section 27: the app's version and build go on every config request, read once for this Client
-        let config = ConfigStore(storage: storage, trustedKeys: cloud.signingKeys, app: app)
+        let config = ConfigStore(storage: storage, trustedKeys: cloud.signingKeys, app: app, key: keyTag,
+                                 tokenKey: keyTag == nil ? nil : KeyBuilds.storedTokenKey(storage: storage))
         self.config = config
+        stateOwner = config.stateOwner
         // SDK 4.0.1 (section 28): the roles' hosts, the config in force's `endpoints` (its hosts only while it is in
         // force), and the sticky host of each role for this process
         // SDK 4.0.2 (28.11 item 3): each route's Retry-After hold as the last process left it
@@ -177,7 +189,7 @@ final class QuranLabCloud: Sendable {
         self.endpoints = endpoints
         let http = HTTPClient(session: cloud.urlSession ?? HTTPClient.makeSession(), endpoints: endpoints)
         self.http = http
-        let gate = ModelGate(storage: storage)
+        let gate = ModelGate(storage: storage, key: keyTag, owner: config.stateOwner)
         self.gate = gate
         // SDK 4.0.5 (plan A2): the API's connection is opened now, while the Client reads its state, so the launch's
         // first call (the token, the registration or the config) finds it open. Not for a Client without a key, one the
@@ -332,11 +344,15 @@ final class QuranLabCloud: Sendable {
         }
         protected = runtime
         ProtectedRuntime.current.withLock { $0 = runtime }
+        // SDK 4.1.1: the current-build records an earlier SDK wrote are the state owner's, which keeps
+        // them where they are; every other key keeps its own
+        if let keyTag { ModelStore.claimRecords(root: storage.appendingPathComponent("models"), key: keyTag, owner: config.stateOwner) }
         let store = ModelStore(root: storage.appendingPathComponent("models"),
                                verifier: ManifestVerifier(trustedKeys: cloud.signingKeys, requireSignature: true),
                                // 4.0.2: a Mac process the Keychain refuses keeps the key in this storage's file
                                updates: options.updates,
-                               installKeys: installKeys ?? KeychainInstallKeyStore(file: KeychainInstallKeyStore.fileURL(storage: storage)))
+                               installKeys: installKeys ?? KeychainInstallKeyStore(file: KeychainInstallKeyStore.fileURL(storage: storage)),
+                               key: keyTag)
         self.store = store
         // what the storage folder already holds gets the protection class of the SDK's files (3.1.4)
         StorageProtection.adopt(storage)
@@ -1126,6 +1142,9 @@ final class QuranLabCloud: Sendable {
         guard !owed.isEmpty else { return }
         for o in OwedDownloads.ordered(owed) {
             if isStopped || gate.stop != nil { return }
+            // SDK 4.1.1: a download another key's Client began is that key's to go on with: it would
+            // make its build this key's build in use, or add to a build this key does not use. Its record stays
+            if (o.key ?? stateOwner) != keyTag { continue }
             let oid = o.id
             // 38.5 item 6: the build moved on for this context
             if o.kind != "accelerator", o.kind != "reference", let target = targetRevision(oid), target != o.build {
